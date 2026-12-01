@@ -365,8 +365,10 @@ def salt_password(password: str) -> str:
         hashed = sha512_crypt.using(rounds=5000).hash(password)
     except ImportError:
         import crypt
-        salt = '$6$' + ''.join(secrets.choice(string.ascii_letters + string.digits + './') for _ in range(16))
+        salt = '$6$rounds=5000$' + ''.join(secrets.choice(string.ascii_letters + string.digits + './') for _ in range(16))
         hashed = crypt.crypt(password, salt)
+        if not hashed or not hashed.startswith('$6$rounds=5000$'):
+            raise RuntimeError('SHA-512 crypt unavailable; install passlib to create nodes')
     return base64.b64encode(hashed.encode('utf-8')).decode('utf-8')
 
 def resolve_node_login(ssh_key=None, password=None):

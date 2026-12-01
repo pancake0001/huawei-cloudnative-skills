@@ -221,6 +221,11 @@ def _normalize_hcloud_result(
             "returncode": result.returncode,
             "command": command,
         }
+    if not stdout and not stderr and (service, operation) in {
+        ("CCE", "UpdateClusterEip"), ("CCE", "HibernateCluster"),
+        ("CCE", "AwakeCluster"), ("EIP", "DeletePublicip"),
+    }:
+        return {"success": True, "data": {}, "message": f"{service} {operation} completed with empty response", "returncode": 0, "command": command}
     data, parse_error = _parse_hcloud_output(stdout)
     if parse_error:
         diagnostic = safe_stderr or safe_stdout
