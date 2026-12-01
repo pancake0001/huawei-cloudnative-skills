@@ -20,23 +20,23 @@ CCE clusters.
 ### W1: Create a Namespace
 
 ```bash
-kubectl --kubeconfig=<kubeconfig-file> create namespace <name>
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace <name>
 ```
 
 **Examples**:
 
 ```bash
-kubectl --kubeconfig=my-kubeconfig.yaml create namespace production
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace production
 
-kubectl --kubeconfig=my-kubeconfig.yaml create namespace staging
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace staging
 
-kubectl --kubeconfig=my-kubeconfig.yaml create namespace development
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace development
 ```
 
 **Post-creation Verification**:
 
 ```bash
-kubectl --kubeconfig=<kubeconfig-file> get namespace <name>
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespace <name>
 ```
 
 Expected: Namespace appears in list with `Active` status.
@@ -44,15 +44,15 @@ Expected: Namespace appears in list with `Active` status.
 ### W2: List Namespaces
 
 ```bash
-kubectl --kubeconfig=<kubeconfig-file> get namespaces
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespaces
 ```
 
 With additional detail:
 
 ```bash
-kubectl --kubeconfig=<kubeconfig-file> get namespaces -o wide
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespaces -o wide
 
-kubectl --kubeconfig=<kubeconfig-file> get namespaces -o yaml
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespaces -o yaml
 ```
 
 **Response Fields**:
@@ -64,7 +64,7 @@ kubectl --kubeconfig=<kubeconfig-file> get namespaces -o yaml
 ### W3: Describe a Namespace
 
 ```bash
-kubectl --kubeconfig=<kubeconfig-file> describe namespace <name>
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" describe namespace <name>
 ```
 
 **Response Fields**:
@@ -87,15 +87,15 @@ Always confirm with the user before deletion.
 2. Confirm with the user that deletion is intended
 
 ```bash
-kubectl --kubeconfig=<kubeconfig-file> get all -n <name>
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get all -n <name>
 
-kubectl --kubeconfig=<kubeconfig-file> delete namespace <name>
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" delete namespace <name>
 ```
 
 **Post-deletion Verification**:
 
 ```bash
-kubectl --kubeconfig=<kubeconfig-file> get namespace <name>
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespace <name>
 ```
 
 Expected: Namespace not found error, or namespace shows `Terminating` status during graceful shutdown.
@@ -114,29 +114,29 @@ Expected: Namespace not found error, or namespace shows `Terminating` status dur
 ### S1: Create Environment Namespaces
 
 ```bash
-kubectl --kubeconfig=my-kubeconfig.yaml create namespace prod
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace prod
 
-kubectl --kubeconfig=my-kubeconfig.yaml create namespace staging
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace staging
 
-kubectl --kubeconfig=my-kubeconfig.yaml create namespace dev
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace dev
 ```
 
 ### S2: Verify Namespace Exists Before Deployment
 
 ```bash
-kubectl --kubeconfig=my-kubeconfig.yaml get namespace prod
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespace prod
 ```
 
 If the namespace does not exist, create it first:
 
 ```bash
-kubectl --kubeconfig=my-kubeconfig.yaml create namespace prod
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace prod
 ```
 
 Then deploy resources:
 
 ```bash
-kubectl --kubeconfig=my-kubeconfig.yaml apply -f deployment.yaml -n prod
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f deployment.yaml -n prod
 ```
 
 ### S3: Clean Up Test Namespace
@@ -144,11 +144,11 @@ kubectl --kubeconfig=my-kubeconfig.yaml apply -f deployment.yaml -n prod
 Before deletion, review resources:
 
 ```bash
-kubectl --kubeconfig=my-kubeconfig.yaml get all,configmaps,secrets,pvc -n test-env
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get all,configmaps,secrets,pvc -n test-env
 ```
 
 After confirming with the user:
 
 ```bash
-kubectl --kubeconfig=my-kubeconfig.yaml delete namespace test-env
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" delete namespace test-env
 ```

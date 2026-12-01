@@ -1,0 +1,104 @@
+# Job & CronJob Management
+
+## Overview
+
+Jobs run one-time batch tasks to completion. CronJobs schedule Jobs on a recurring timetable. Both ensure work finishes with retry and cleanup controls.
+
+## Job Operations
+
+| Operation        | Command                                                                                   |
+| ---------------- | ----------------------------------------------------------------------------------------- |
+| Create from YAML | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f job.yaml -n <namespace>`                 |
+| Create inline    | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create job <name> --image=<image> -n <namespace>` |
+| Get status       | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get jobs -n <namespace>`                          |
+| View logs        | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" logs job/<name> -n <namespace>`                   |
+| Delete           | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" delete job <name> -n <namespace>`                 |
+
+## CronJob Operations
+
+| Operation        | Command                                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Create from YAML | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f cronjob.yaml -n <namespace>`                                       |
+| Get/list         | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get cronjobs -n <namespace>`                                                |
+| Suspend          | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" patch cronjob <name> --type merge --patch-file=suspend.json -n <namespace>` |
+| Resume           | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" patch cronjob <name> --type merge --patch-file=resume.json -n <namespace>`  |
+| Delete           | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" delete cronjob <name> -n <namespace>`                                       |
+
+## Common Scenarios
+
+### One-time batch job
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: data-migration
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: migrator
+          image: migrator:latest
+          command: ["./migrate.sh"]
+```
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f job.yaml -n <namespace>
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get jobs -n <namespace>
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" logs job/data-migration -n <namespace>
+```
+
+### Scheduled cleanup CronJob
+
+```yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cleanup
+spec:
+  schedule: "0 2 * * *"
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: cleaner
+              image: cleaner:latest
+              command: ["./cleanup.sh"]
+```
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f cronjob.yaml -n <namespace>
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get cronjobs -n <namespace>
+```
+
+### Suspend CronJob for maintenance
+
+> **Note**: On Windows (PowerShell), inline `-p` JSON patches have escaping issues. Use `--patch-file` instead.
+
+Create patch files first:
+
+```bash
+# suspend.json
+echo '{"spec":{"suspend":true}}' > suspend.json
+
+# resume.json
+echo '{"spec":{"suspend":false}}' > resume.json
+```
+
+Apply patches:
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" patch cronjob cleanup --type merge --patch-file=suspend.json -n <namespace>
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" patch cronjob cleanup --type merge --patch-file=resume.json -n <namespace>
+```
+
+On Linux/macOS bash, inline `-p` also works:
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" patch cronjob cleanup -p '{"spec":{"suspend":true}}' -n <namespace>
+```
