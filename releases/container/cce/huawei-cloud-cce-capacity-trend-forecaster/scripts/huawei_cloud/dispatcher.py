@@ -6,7 +6,7 @@ from typing import Any, Callable, Dict
 
 import json
 
-from . import aom, cce, cce_metrics, ecs, elb, hss, identity, network, storage
+from . import aom, cce, cce_metrics, ecs, elb, hss, identity, network, storage, kubectl_cce
 from . import cce_inspection
 from . import cce_diagnosis
 from . import pod_diagnosis
@@ -243,7 +243,7 @@ def _get_cce_namespaces(params: Dict[str, str]) -> Dict[str, Any]:
 
 
 def _get_cce_deployments(params: Dict[str, str]) -> Dict[str, Any]:
-    return cce.get_kubernetes_deployments(params["region"], params["cluster_id"], params.get("ak"), params.get("sk"), params.get("project_id"), params.get("namespace"))
+    return kubectl_cce.get_deployments(params["region"], params["cluster_id"], params.get("ak"), params.get("sk"), params.get("project_id"), params.get("namespace"))
 
 
 def _scale_cce_workload(params: Dict[str, str]) -> Dict[str, Any]:
@@ -269,7 +269,7 @@ def _delete_cce_workload(params: Dict[str, str]) -> Dict[str, Any]:
 
 
 def _get_kubernetes_nodes(params: Dict[str, str]) -> Dict[str, Any]:
-    return cce.get_kubernetes_nodes(params["region"], params["cluster_id"], params.get("ak"), params.get("sk"), params.get("project_id"))
+    return kubectl_cce.get_nodes(params["region"], params["cluster_id"], params.get("ak"), params.get("sk"), params.get("project_id"))
 
 
 def _get_cce_events(params: Dict[str, str]) -> Dict[str, Any]:
@@ -857,7 +857,7 @@ def _list_cce_cronjobs(params: Dict[str, str]) -> Dict[str, Any]:
 
 
 def _list_cce_hpas(params: Dict[str, str]) -> Dict[str, Any]:
-    return cce_hpa.list_cce_hpas(
+    return kubectl_cce.get_hpas(
         region=params["region"],
         cluster_id=params["cluster_id"],
         ak=params.get("ak"),

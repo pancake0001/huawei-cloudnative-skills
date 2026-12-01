@@ -20,7 +20,7 @@ tags: [cce, capacity, forecast, trend]
 > - The dispatcher script is located at `scripts/huawei-cloud.py` within the skill directory
 > - All scripts and environment check scripts are inside the skill package. **You must use `skill action=exec` to execute them. Do not run them directly in a
 >   shell.**
-> - **Do not attempt hcloud, openstack, curl IAM, or any other CLI/API methods. This skill does not depend on those tools.**
+> - Kubernetes resources are accessed by the bundled dispatcher through `kubectl cce`; do not obtain an external kubeconfig or use an EIP.
 > - **All paths are relative to the skill directory, which is the directory where this SKILL.md is located.**
 
 ## Overview
@@ -55,6 +55,8 @@ configuration changes requires a two-step confirmation workflow with `confirm=tr
 7. Preview and apply HPA configuration with two-step confirmation workflow
 8. Recommend node autoscaler min/max bounds adjustments
 
+Trend direction and future threshold prediction require at least three samples spanning 30 minutes; shorter observations are reported as unknown. A current or P95 value already above the threshold remains an immediate risk signal.
+
 ### Typical Use Cases
 
 - Run a 6-hour capacity trend analysis and identify rising CPU trends approaching bottleneck threshold
@@ -67,6 +69,8 @@ configuration changes requires a two-step confirmation workflow with `confirm=tr
 ---
 
 ## Prerequisites
+
+Install `kubectl` and `kubectl-cce` using `huawei-cloud-kubectl-cce-installer`. The dispatcher passes the cluster ID, region and resolved project ID to `kubectl cce`; Kubernetes inventory is collected by namespace without `-A`. The plugin receives `--cce-insecure-upstream-tls=true`, which disables verification of the upstream cluster certificate. A confirmed HPA update uses `kubectl cce apply --validate=false`, relying on server-side admission instead of client-side OpenAPI validation.
 
 ### Python Dependencies
 
@@ -137,8 +141,8 @@ python3 scripts/huawei-cloud.py <action> region=<region> [key=value ...]
 ```bash
 python3 scripts/huawei-cloud.py huawei_configure_cce_hpa \
   region=cn-north-4 cluster_id=<cluster-id> \
-  namespace=default deployment_name=<name> \
-  min_replicas=2 max_replicas=10 target_cpu_percent=60
+  namespace=default workload_name=<name> \
+  min_replicas=2 max_replicas=10 target_cpu_utilization=60
 ```
 
 Returns: operation preview, target HPA, configuration fields, and confirmation example. No real modification is performed.
@@ -148,8 +152,8 @@ Returns: operation preview, target HPA, configuration fields, and confirmation e
 ```bash
 python3 scripts/huawei-cloud.py huawei_configure_cce_hpa \
   region=cn-north-4 cluster_id=<cluster-id> \
-  namespace=default deployment_name=<name> \
-  min_replicas=2 max_replicas=10 target_cpu_percent=60 \
+  namespace=default workload_name=<name> \
+  min_replicas=2 max_replicas=10 target_cpu_utilization=60 \
   confirm=true
 ```
 
@@ -253,27 +257,27 @@ python3 scripts/huawei-cloud.py huawei_get_aom_metrics \
 
 | Action                             | Description                        | Risk Level | Requires `confirm` | Required Params                                                                                              |
 | ---------------------------------- | ---------------------------------- | ---------- | ------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `huawei_generate_cce_hpa_manifest` | Generate HPA manifest preview      | 🟢 Low     | No                 | `region`, `cluster_id`, `namespace`, `deployment_name`, `min_replicas`, `max_replicas`, `target_cpu_percent` |
-| `huawei_configure_cce_hpa`         | Preview or apply HPA configuration | 🟠 High    | **Yes** for apply  | `region`, `cluster_id`, `namespace`, `deployment_name`, `min_replicas`, `max_replicas`, `target_cpu_percent` |
+| `huawei_generate_cce_hpa_manifest` | Generate HPA manifest preview      | 🟢 Low     | No                 | `region`, `cluster_id`, `namespace`, `workload_name`, `min_replicas`, `max_replicas`, `target_cpu_utilization` |
+| `huawei_configure_cce_hpa`         | Preview or apply HPA configuration | 🟠 High    | **Yes** for apply  | `region`, `cluster_id`, `namespace`, `workload_name`, `min_replicas`, `max_replicas`, `target_cpu_utilization` |
 
 ```bash
 # Generate HPA manifest preview (read-only)
 python3 scripts/huawei-cloud.py huawei_generate_cce_hpa_manifest \
   region=cn-north-4 cluster_id=<cluster-id> \
-  namespace=default deployment_name=<name> \
-  min_replicas=2 max_replicas=10 target_cpu_percent=60
+  namespace=default workload_name=<name> \
+  min_replicas=2 max_replicas=10 target_cpu_utilization=60
 
 # Preview HPA configuration (no execution)
 python3 scripts/huawei-cloud.py huawei_configure_cce_hpa \
   region=cn-north-4 cluster_id=<cluster-id> \
-  namespace=default deployment_name=<name> \
-  min_replicas=2 max_replicas=10 target_cpu_percent=60
+  namespace=default workload_name=<name> \
+  min_replicas=2 max_replicas=10 target_cpu_utilization=60
 
 # Confirm and apply HPA configuration
 python3 scripts/huawei-cloud.py huawei_configure_cce_hpa \
   region=cn-north-4 cluster_id=<cluster-id> \
-  namespace=default deployment_name=<name> \
-  min_replicas=2 max_replicas=10 target_cpu_percent=60 \
+  namespace=default workload_name=<name> \
+  min_replicas=2 max_replicas=10 target_cpu_utilization=60 \
   confirm=true
 ```
 
@@ -287,7 +291,7 @@ python3 scripts/huawei-cloud.py huawei_configure_cce_hpa \
 | ----------------------- | -------- | ---------------------------------------------------------------------------------- |
 | `region`                | Yes      | Huawei Cloud region (e.g., `cn-north-4`)                                           |
 | `cluster_id`            | Yes      | CCE cluster ID                                                                     |
-| `hours`                 | No       | Analysis window in hours, clamped to 1-744 (default: 6)                            |
+| `hours`                 | No       | Analysis window in hours, clamped to 1-744 (default: 168)                          |
 | `output_dir`            | No       | Directory to write reports, charts, and history records                            |
 | `history_dir`           | No       | Override the default history folder for recurring comparison                       |
 | `business_namespaces`   | No       | Comma-separated namespace allowlist for business Deployments                       |
@@ -308,11 +312,11 @@ python3 scripts/huawei-cloud.py huawei_configure_cce_hpa \
 | `region`                | Yes      | Huawei Cloud region                                                                           |
 | `cluster_id`            | Yes      | CCE cluster ID                                                                                |
 | `namespace`             | Yes      | Kubernetes namespace of the target Deployment                                                 |
-| `deployment_name`       | Yes      | Target Deployment name                                                                        |
+| `workload_name`       | Yes      | Target Deployment name                                                                        |
 | `min_replicas`          | Yes      | HPA minimum replica count                                                                     |
 | `max_replicas`          | Yes      | HPA maximum replica count                                                                     |
-| `target_cpu_percent`    | No       | HPA target CPU utilization percentage (default: 60)                                           |
-| `target_memory_percent` | No       | HPA target memory utilization percentage                                                      |
+| `target_cpu_utilization`    | No       | HPA target CPU utilization percentage (default: 60)                                           |
+| `target_memory_utilization` | No       | HPA target memory utilization percentage                                                      |
 | `confirm`               | No       | Must be explicitly set to `true` to apply HPA configuration; without it, returns preview only |
 
 ---

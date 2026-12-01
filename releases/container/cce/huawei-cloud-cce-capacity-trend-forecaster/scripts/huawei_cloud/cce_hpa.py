@@ -353,7 +353,7 @@ def configure_cce_hpa(
             "success": False,
             "requires_confirmation": True,
             "operation": "configure_cce_hpa",
-            "warning": "This will create or replace a HorizontalPodAutoscaler. Review the manifest and run again with confirm=true to apply it.",
+            "warning": "This will create or update a HorizontalPodAutoscaler via kubectl cce. Client-side schema validation is disabled; server-side admission still applies. Review the manifest and run again with confirm=true to apply it.",
             "region": region,
             "cluster_id": cluster_id,
             "namespace": namespace,
@@ -364,32 +364,15 @@ def configure_cce_hpa(
             "hint": "Add confirm=true after explicit user approval.",
         }
 
-    credentials, error = _validate_common(region, cluster_id, ak, sk, project_id)
-    if error:
-        return error
+    from . import kubectl_cce
 
-    cert_file = None
-    key_file = None
     try:
-        access_key, secret_key, proj_id = credentials
-        cert_file, key_file = _setup_k8s_client(region, cluster_id, access_key, secret_key, proj_id)
-        autoscaling_v2 = k8s_client.AutoscalingV2Api()
-
-        exists = True
-        try:
-            autoscaling_v2.read_namespaced_horizontal_pod_autoscaler(effective_hpa_name, namespace)
-        except Exception as exc:
-            if ApiException is not None and isinstance(exc, ApiException) and getattr(exc, "status", None) == 404:
-                exists = False
-            else:
-                raise
-
-        if exists:
-            response = autoscaling_v2.replace_namespaced_horizontal_pod_autoscaler(effective_hpa_name, namespace, manifest)
-            operation = "replace"
-        else:
-            response = autoscaling_v2.create_namespaced_horizontal_pod_autoscaler(namespace, manifest)
-            operation = "create"
+        existing = kubectl_cce.get_hpas(region, cluster_id, ak, sk, project_id, namespace=namespace)
+        if not existing.get('success'):
+            return existing
+        operation = 'replace' if any(item.get('name') == effective_hpa_name for item in existing.get('hpas', [])) else 'create'
+        response = kubectl_cce.run(region, cluster_id, ak, sk, project_id,
+                                   ['apply', '-f', '-', '--validate=false', '-o', 'json'], manifest)
 
         return {
             "success": True,
@@ -405,6 +388,3 @@ def configure_cce_hpa(
         }
     except Exception as exc:
         return {"success": False, "error": str(exc), "error_type": type(exc).__name__}
-    finally:
-        _safe_delete_file(cert_file)
-        _safe_delete_file(key_file)
