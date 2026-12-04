@@ -1,5 +1,5 @@
 from .common import *
-from . import aom, cce
+from . import aom, cce, kubectl_cce
 
 def get_cce_pod_metrics_topN(region: str, cluster_id: str, ak: Optional[str] = None, sk: Optional[str] = None, project_id: Optional[str] = None, namespace: str = None, label_selector: str = None, top_n: int = 10, hours: int = 1, cpu_query: str = None, memory_query: str = None, node_ip: Optional[str] = None) -> Dict[str, Any]:
     """获取 CCE 集群 Pod 监控数据
@@ -61,7 +61,7 @@ def get_cce_pod_metrics_topN(region: str, cluster_id: str, ak: Optional[str] = N
 
         if label_filters:
             # 获取 Pod 列表
-            pods_result = cce.get_kubernetes_pods(region, cluster_id, access_key, secret_key, proj_id, namespace)
+            pods_result = kubectl_cce.get_pods(region, cluster_id, access_key, secret_key, proj_id, namespace)
             if pods_result.get("success"):
                 matched_pods = []
                 for pod in pods_result.get("pods", []):
@@ -305,7 +305,7 @@ def get_cce_pod_metrics(region: str, cluster_id: str, pod_name: str, ak: Optiona
 
     # ========== 2. 获取Pod详细信息 ==========
     pod_info = {}
-    pods_result = cce.get_kubernetes_pods(region, cluster_id, access_key, secret_key, proj_id, namespace)
+    pods_result = kubectl_cce.get_pods(region, cluster_id, access_key, secret_key, proj_id, namespace)
     if pods_result.get("success"):
         for pod in pods_result.get("pods", []):
             if pod.get("name") == pod_name:
@@ -441,7 +441,8 @@ def get_cce_node_metrics_topN(region: str, cluster_id: str, ak: Optional[str] = 
     node_info_map = {}  # IP -> 节点信息
 
     # 从 Kubernetes API 获取节点信息（节点名称即 IP）
-    k8s_nodes_result = cce.get_kubernetes_nodes(region, cluster_id, access_key, secret_key, proj_id)
+    from . import kubectl_cce
+    k8s_nodes_result = kubectl_cce.get_nodes(region, cluster_id, access_key, secret_key, proj_id)
     if k8s_nodes_result.get("success"):
         for node in k8s_nodes_result.get("nodes", []):
             node_name = node.get("name", "")  # Kubernetes 节点名即 IP
@@ -642,7 +643,8 @@ def get_cce_node_metrics(region: str, cluster_id: str, node_ip: str, ak: Optiona
     # ========== 2. 获取节点信息 ==========
     node_info = {}
     # 从 Kubernetes API 获取节点信息
-    k8s_nodes_result = cce.get_kubernetes_nodes(region, cluster_id, access_key, secret_key, proj_id)
+    from . import kubectl_cce
+    k8s_nodes_result = kubectl_cce.get_nodes(region, cluster_id, access_key, secret_key, proj_id)
     if k8s_nodes_result.get("success"):
         for node in k8s_nodes_result.get("nodes", []):
             if node.get("ip") == node_ip:

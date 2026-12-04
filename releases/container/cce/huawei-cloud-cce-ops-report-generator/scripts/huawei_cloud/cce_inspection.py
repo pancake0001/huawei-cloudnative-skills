@@ -23,10 +23,9 @@ from datetime import datetime
 from typing import Dict, Any, List, Optional, Tuple
 
 from .common import get_credentials_with_region
-from .cce import (
-    get_kubernetes_events, get_kubernetes_services, get_kubernetes_nodes,
-    get_kubernetes_pods, list_cce_clusters, list_cce_cluster_nodes,
-)
+from .cce import list_cce_clusters, list_cce_cluster_nodes
+from .kubectl_cce import (get_events as get_kubernetes_events, get_services as get_kubernetes_services,
+                          get_nodes as get_kubernetes_nodes, get_pods as get_kubernetes_pods)
 from .aom import list_aom_current_alarms, list_aom_alarms, get_aom_prom_metrics_http, list_aom_instances
 from .elb import get_elb_metrics
 from .network import get_eip_metrics, list_eip_addresses

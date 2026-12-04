@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import mean
 from typing import Any, Dict, Iterable, Optional
 
-from . import cce, cce_hpa, cce_metrics
+from . import cce, cce_hpa, cce_metrics, kubectl_cce
 
 
 DEFAULT_EXCLUDED_NAMESPACES = ("kube-system",)
@@ -623,10 +623,10 @@ def analyze_cce_cost_optimization(
 
     raw = {
         "nodepools": cce.list_cce_node_pools(region, cluster_id, ak, sk, project_id, limit=100),
-        "nodes": cce.get_kubernetes_nodes(region, cluster_id, ak, sk, project_id),
-        "pods": cce.get_kubernetes_pods(region, cluster_id, ak, sk, project_id),
-        "deployments": cce.get_kubernetes_deployments(region, cluster_id, ak, sk, project_id),
-        "hpas": cce_hpa.list_cce_hpas(region, cluster_id, ak, sk, project_id, include_system=False),
+        "nodes": kubectl_cce.get_nodes(region, cluster_id, ak, sk, project_id),
+        "pods": kubectl_cce.get_pods(region, cluster_id, ak, sk, project_id),
+        "deployments": kubectl_cce.get_deployments(region, cluster_id, ak, sk, project_id),
+        "hpas": kubectl_cce.get_hpas(region, cluster_id, ak, sk, project_id, include_system=False),
         "node_metrics_short": cce_metrics.get_cce_node_metrics_topN(
             region, cluster_id, ak, sk, project_id, top_n=top_n, hours=short_hours
         ),

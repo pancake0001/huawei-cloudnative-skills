@@ -14,14 +14,8 @@ tags: [cce, ops-report, report, dashboard]
 
 # Huawei Cloud CCE Ops Report Generator
 
-> **⚠️ Execution Method (Must Read): This skill executes queries via the local Python dispatcher script. Using hcloud, openstack, or other CLI tools or direct
-> API calls is prohibited.**
->
-> - The dispatcher script is located at `scripts/huawei-cloud.py` within the skill directory
-> - All scripts and environment check scripts are inside the skill package. **You must use `skill action=exec` to execute them. Do not run them directly in a
->   shell.**
-> - **Do not attempt hcloud, openstack, curl IAM, or any other CLI/API methods. This skill does not depend on those tools.**
-> - **All paths are relative to the skill directory, which is the directory where this SKILL.md is located.**
+> Run the bundled Python dispatcher at `scripts/huawei-cloud.py`. Kubernetes inventory is read through `kubectl cce` with an explicit cluster ID, region and resolved project ID; no cluster EIP or kubeconfig is required.
+> The report action verifies a UUID with CCE ShowCluster; an input name must uniquely and exactly match a listed cluster before verification. Missing, invalid or ambiguous targets stop the operation.
 
 ## Overview
 
@@ -68,7 +62,8 @@ Markdown + HTML + JSON reports
 
 ### Python Dependencies
 
-The dispatcher script requires Python >= 3.6 and the following packages:
+The dispatcher requires Python >= 3.10, `kubectl`, the `kubectl-cce` plugin, and the following packages. Use `huawei-cloud-kubectl-cce-installer` if the Kubernetes tools are missing. The plugin receives `--cce-insecure-upstream-tls=true`, which disables upstream certificate verification and has security implications.
+The embedded SDK and AOM collectors do not yet consistently propagate STS security tokens; temporary AK/SK credentials are not supported end to end.
 
 - `huaweicloudsdkcore`
 - `huaweicloudsdkcce`
@@ -102,7 +97,7 @@ pip3 install \
 | `HUAWEI_SK`             | Yes      | Huawei Cloud Secret Key                             |
 | `HUAWEI_REGION`         | No       | Default region (overrides `region` param if set)    |
 | `HUAWEI_PROJECT_ID`     | No       | Project ID (auto-obtained via IAM API when not set) |
-| `HUAWEI_SECURITY_TOKEN` | No       | Required when using temporary AK/SK                 |
+| `HUAWEI_SECURITY_TOKEN` | No       | Plugin token only; the complete workflow does not yet support STS |
 
 🚫 **Never expose or log AK/SK values.** Credentials exist only in the current request call stack and are released after each invocation. Do not write
 credentials to files, logs, or responses.
@@ -306,7 +301,7 @@ When `output_dir` is specified, the following files are generated:
 - **Read-only by design** — this skill does NOT modify workloads, HPA, node pools, or cluster configuration
 - **Remediation hand-off** — all mutation suggestions are handed off to `huawei-cloud-cce-auto-remediation-runner` with user authorization
 - **Never expose or log AK/SK or environment variable values**
-- **All actions are executed via `python3 scripts/huawei-cloud.py <action>`; do not use hcloud CLI or direct API calls**
+- Invoke skill actions through `python3 scripts/huawei-cloud.py <action>`; the dispatcher uses `kubectl cce` for Kubernetes inventory.
 - **Data gaps** — the report continues generation even when individual sources fail; gaps are clearly marked
 - **On-call optional** — when on-call context is unavailable, the report still generates with a marked context gap
 

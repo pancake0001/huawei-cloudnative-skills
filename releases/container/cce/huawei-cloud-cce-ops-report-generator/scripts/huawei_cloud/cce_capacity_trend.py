@@ -10,12 +10,14 @@ from pathlib import Path
 from statistics import mean
 from typing import Any, Dict, Iterable, Optional
 
-from . import cce, cce_diagnosis, cce_hpa, cce_metrics
+from . import cce, cce_diagnosis, cce_hpa, cce_metrics, kubectl_cce
 
 
 DEFAULT_EXCLUDED_NAMESPACES = ("kube-system",)
 MIN_WINDOW_HOURS = 1
 MAX_WINDOW_HOURS = 24 * 31
+MIN_TREND_SPAN_SECONDS = 30 * 60
+MIN_TREND_SAMPLES = 3
 DEFAULT_TARGET_CPU_PERCENT = 60.0
 DEFAULT_TARGET_MEMORY_PERCENT = 70.0
 DEFAULT_BOTTLENECK_PERCENT = 80.0
@@ -136,6 +138,7 @@ def _series_stats(series: list[Dict[str, Any]], field: str) -> Dict[str, Any]:
     end_avg = mean(raw_values[-bucket_size:])
     return {
         "sample_count": len(sorted_values),
+        "observed_span_seconds": max(timestamp for timestamp, _ in points) - min(timestamp for timestamp, _ in points),
         "avg_percent": round(mean(sorted_values), 2),
         "min_percent": round(sorted_values[0], 2),
         "max_percent": round(sorted_values[-1], 2),
@@ -147,6 +150,8 @@ def _series_stats(series: list[Dict[str, Any]], field: str) -> Dict[str, Any]:
 
 
 def _trend_direction(stats: Dict[str, Any]) -> str:
+    if stats.get("sample_count", 0) < MIN_TREND_SAMPLES or stats.get("observed_span_seconds", 0) < MIN_TREND_SPAN_SECONDS:
+        return "unknown"
     delta = stats.get("trend_delta_percent")
     slope = stats.get("slope_percent_per_hour")
     if delta is None or slope is None:
@@ -172,6 +177,8 @@ def _bottleneck_prediction(stats: Dict[str, Any], threshold_percent: float) -> D
             "hours_to_threshold": 0,
             "threshold_percent": threshold_percent,
         }
+    if stats.get("sample_count", 0) < MIN_TREND_SAMPLES or stats.get("observed_span_seconds", 0) < MIN_TREND_SPAN_SECONDS:
+        return {"status": "unknown", "hours_to_threshold": None, "threshold_percent": threshold_percent}
     if slope <= 0:
         return {
             "status": "not_projected",
@@ -381,6 +388,8 @@ def _simulate_node_capacity(
     for row in series:
         cpu = row.get("cpu_avg_percent")
         memory = row.get("memory_avg_percent")
+        if cpu is None or memory is None or target_cpu_percent <= 0 or target_memory_percent <= 0:
+            continue
         demand_ratios = []
         if cpu is not None and target_cpu_percent > 0:
             demand_ratios.append(float(cpu) / target_cpu_percent)
@@ -1095,10 +1104,10 @@ def analyze_cce_capacity_trend(
 
     raw: Dict[str, Dict[str, Any]] = {
         "clusters": cce.list_cce_clusters(region, ak, sk, project_id, limit=100),
-        "nodes": cce.get_kubernetes_nodes(region, cluster_id, ak, sk, project_id),
+        "nodes": kubectl_cce.get_nodes(region, cluster_id, ak, sk, project_id),
         "nodepools": cce.list_cce_node_pools(region, cluster_id, ak, sk, project_id, limit=100),
-        "deployments": cce.get_kubernetes_deployments(region, cluster_id, ak, sk, project_id),
-        "hpas": cce_hpa.list_cce_hpas(region, cluster_id, ak, sk, project_id, include_system=False),
+        "deployments": kubectl_cce.get_deployments(region, cluster_id, ak, sk, project_id),
+        "hpas": kubectl_cce.get_hpas(region, cluster_id, ak, sk, project_id, include_system=False),
     }
 
     current_nodes = _current_node_count(raw["nodes"])
@@ -1111,6 +1120,7 @@ def analyze_cce_capacity_trend(
         project_id,
         top_n=effective_top_n,
         hours=hours,
+        step_seconds=step_seconds,
     )
 
     # Keep AOM discovery visible in raw output because missing AOM explains missing trend data.
@@ -1120,6 +1130,7 @@ def analyze_cce_capacity_trend(
         raw["aom_instance"] = {"success": False, "error": str(exc), "error_type": type(exc).__name__}
 
     data_gaps = [gap for name, response in raw.items() if (gap := _data_gap(name, response))]
+    data_gaps.extend(f"node_metrics: {gap}" for gap in raw["node_metrics"].get("data_gaps", []))
     if not raw["node_metrics"].get("success"):
         return {
             "success": False,

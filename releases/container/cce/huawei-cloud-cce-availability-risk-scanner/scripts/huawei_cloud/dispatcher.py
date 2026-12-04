@@ -6,7 +6,25 @@ from typing import Any, Callable, Dict
 
 import json
 
-from . import aom, cce, cce_metrics, ecs, elb, hss, identity, network, storage
+from . import aom, cce, cce_metrics, ecs, elb, hss, identity, network, storage, kubectl_cce
+
+# Route Kubernetes inventory used by this dispatcher through the CCE gateway.
+cce.get_kubernetes_nodes = kubectl_cce.get_nodes
+cce.get_kubernetes_pods = kubectl_cce.get_pods
+cce.get_kubernetes_deployments = kubectl_cce.get_deployments
+cce.get_kubernetes_events = kubectl_cce.get_events
+cce.get_kubernetes_services = kubectl_cce.get_services
+cce.get_kubernetes_ingresses = kubectl_cce.get_ingresses
+cce.get_kubernetes_namespaces = kubectl_cce.get_namespaces
+
+def _gateway_daemonsets(region, cluster_id, namespace=None, limit=100, include_data=False, ak=None, sk=None, project_id=None):
+    return kubectl_cce.get_workloads(region, cluster_id, namespace, limit, include_data, ak, sk, project_id, 'daemonsets')
+
+def _gateway_statefulsets(region, cluster_id, namespace=None, limit=100, include_data=False, ak=None, sk=None, project_id=None):
+    return kubectl_cce.get_workloads(region, cluster_id, namespace, limit, include_data, ak, sk, project_id, 'statefulsets')
+
+cce.list_cce_daemonsets = _gateway_daemonsets
+cce.list_cce_statefulsets = _gateway_statefulsets
 from . import cce_inspection
 from . import cce_diagnosis
 from . import pod_diagnosis
@@ -15,6 +33,7 @@ from . import cce_auto_inspection
 from . import chart_generator
 from . import common
 from . import cce_cluster, cce_nodepool, cce_node, cce_addon, cce_k8s, cce_hpa, cce_cost_optimization, cce_availability_risk, cce_capacity_trend, cce_cci_bursting, ops_report_generator
+cce_hpa.list_cce_hpas = kubectl_cce.get_hpas
 from . import node_failure_diagnosis, network_failure_diagnosis, storage_failure_diagnosis, autoscaling_diagnosis, change_impact_analysis
 from . import dependency_impact_analysis, root_cause_analysis, auto_remediation
 from . import cce_events_lts

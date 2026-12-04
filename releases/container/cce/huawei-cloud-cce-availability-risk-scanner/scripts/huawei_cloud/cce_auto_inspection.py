@@ -39,11 +39,8 @@ from typing import Dict, Any, List, Optional
 
 from .common import get_credentials_with_region
 from .aom import list_aom_alarms, get_aom_prom_metrics_http, list_aom_instances
-from .cce import (
-    get_kubernetes_deployments,
-    get_kubernetes_pods,
-    list_cce_clusters,
-)
+from .cce import list_cce_clusters
+from .kubectl_cce import get_deployments as get_kubernetes_deployments, get_pods as get_kubernetes_pods
 from .cce_metrics import get_cce_pod_metrics_topN
 from .elb import get_elb_metrics
 from .cce_inspection import (
@@ -249,7 +246,7 @@ def cce_quick_check(
     # 如果未指定 ELB ID，从 Service 列表自动发现
     if not elb_ids:
         try:
-            from .cce import get_kubernetes_services
+            from .kubectl_cce import get_services as get_kubernetes_services
             svc_result = get_kubernetes_services(region, cluster_id, access_key, secret_key, proj_id)
             if svc_result.get("success"):
                 elb_ids = []
@@ -490,7 +487,7 @@ def cce_deep_diagnosis(
 
     # ---- 诊断 Step 4: 节点状态 ----
     try:
-        from .cce import get_kubernetes_nodes
+        from .kubectl_cce import get_nodes as get_kubernetes_nodes
         nodes_result = get_kubernetes_nodes(region, cluster_id, access_key, secret_key, proj_id)
         result["diagnosis"]["nodes"] = nodes_result
     except Exception as e:
@@ -498,7 +495,7 @@ def cce_deep_diagnosis(
 
     # ---- 诊断 Step 5: 集群事件 ----
     try:
-        from .cce import get_kubernetes_events
+        from .kubectl_cce import get_events as get_kubernetes_events
         events_result = get_kubernetes_events(region, cluster_id, access_key, secret_key, proj_id)
         result["diagnosis"]["events"] = events_result
     except Exception as e:

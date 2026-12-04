@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import mean
 from typing import Any, Dict, Iterable, Optional
 
-from . import cce, cce_hpa, cce_metrics
+from . import cce, cce_hpa, cce_metrics, kubectl_cce
 from .common import (
     IMPORT_ERROR,
     K8S_AVAILABLE,
@@ -351,56 +351,46 @@ def _collect_k8s_inventory(
 ) -> tuple[Dict[str, Any], list[str]]:
     if not K8S_AVAILABLE:
         return {}, [f"Kubernetes SDK not installed: {K8S_IMPORT_ERROR}"]
-    if not SDK_AVAILABLE:
-        return {}, [f"Huawei Cloud SDK not installed: {IMPORT_ERROR}"]
-
-    access_key, secret_key, proj_id = get_credentials_with_region(region, ak, sk, project_id)
-    if not access_key or not secret_key:
-        return {}, ["Credentials not provided"]
-
-    cert_file = None
-    key_file = None
     data_gaps: list[str] = []
     try:
-        cert_file, key_file = cce_hpa._setup_k8s_client(region, cluster_id, access_key, secret_key, proj_id)
-        core_v1 = k8s_client.CoreV1Api()
-        apps_v1 = k8s_client.AppsV1Api()
-        policy_v1 = k8s_client.PolicyV1Api()
-        networking_v1 = k8s_client.NetworkingV1Api()
+        api = k8s_client.ApiClient()
 
-        def safe(name: str, func, *args, **kwargs):
+        def safe(name: str, resource: str, model: str):
             try:
-                return _list_items(func, *args, **kwargs)
+                rows = kubectl_cce.get_resources(region, cluster_id, ak, sk, project_id, resource)
+                return [api._ApiClient__deserialize(row, model) for row in rows]
             except Exception as exc:
                 data_gaps.append(f"{name}: {exc}")
                 return []
 
-        nodes_raw = safe("nodes", core_v1.list_node, limit=limit)
+        nodes_raw = safe("nodes", "nodes", "V1Node")
+        if not nodes_raw and data_gaps:
+            return {}, data_gaps
         nodes = [_node_info(node) for node in nodes_raw]
         node_by_name = {node["name"]: node for node in nodes}
 
-        replicasets = safe("replicasets", apps_v1.list_replica_set_for_all_namespaces, limit=limit)
+        replicasets = safe("replicasets", "replicasets", "V1ReplicaSet")
         rs_owner_map: dict[tuple[str, str], str] = {}
         for rs in replicasets:
             for owner in rs.metadata.owner_references or []:
                 if owner.kind == "Deployment":
                     rs_owner_map[(rs.metadata.namespace, rs.metadata.name)] = owner.name
 
-        pods_raw = safe("pods", core_v1.list_pod_for_all_namespaces, limit=limit)
+        pods_raw = safe("pods", "pods", "V1Pod")
         pods = [_pod_info(pod, rs_owner_map, node_by_name) for pod in pods_raw]
 
-        deployments = safe("deployments", apps_v1.list_deployment_for_all_namespaces, limit=limit)
-        statefulsets = safe("statefulsets", apps_v1.list_stateful_set_for_all_namespaces, limit=limit)
-        daemonsets = safe("daemonsets", apps_v1.list_daemon_set_for_all_namespaces, limit=limit)
+        deployments = safe("deployments", "deployments", "V1Deployment")
+        statefulsets = safe("statefulsets", "statefulsets", "V1StatefulSet")
+        daemonsets = safe("daemonsets", "daemonsets", "V1DaemonSet")
         workloads = (
             [_workload_from_obj(item, "Deployment") for item in deployments]
             + [_workload_from_obj(item, "StatefulSet") for item in statefulsets]
             + [_workload_from_obj(item, "DaemonSet") for item in daemonsets]
         )
 
-        pdbs = [_pdb_info(item) for item in safe("pdbs", policy_v1.list_pod_disruption_budget_for_all_namespaces, limit=limit)]
-        services = [_service_info(item) for item in safe("services", core_v1.list_service_for_all_namespaces, limit=limit)]
-        ingresses = [_ingress_info(item) for item in safe("ingresses", networking_v1.list_ingress_for_all_namespaces, limit=limit)]
+        pdbs = [_pdb_info(item) for item in safe("pdbs", "pdb", "V1PodDisruptionBudget")]
+        services = [_service_info(item) for item in safe("services", "services", "V1Service")]
+        ingresses = [_ingress_info(item) for item in safe("ingresses", "ingresses", "V1Ingress")]
 
         return {
             "nodes": nodes,
@@ -412,9 +402,6 @@ def _collect_k8s_inventory(
         }, data_gaps
     except Exception as exc:
         return {}, [str(exc)]
-    finally:
-        _safe_delete_file(cert_file)
-        _safe_delete_file(key_file)
 
 
 def _counter(rows: Iterable[Dict[str, Any]], key: str) -> Dict[str, int]:
@@ -932,6 +919,11 @@ def scan_cce_availability_risk(
         return {"success": False, "error": "region is required"}
     if not cluster_id:
         return {"success": False, "error": "cluster_id is required"}
+
+    try:
+        cluster_id = kubectl_cce.resolve_cluster(region, cluster_id, ak, sk, project_id)
+    except ValueError as exc:
+        return {'success': False, 'error': str(exc)}
 
     excluded = set(_as_list(exclude_namespaces, SYSTEM_NAMESPACES))
     keywords = _as_list(gateway_keywords, DEFAULT_GATEWAY_KEYWORDS)

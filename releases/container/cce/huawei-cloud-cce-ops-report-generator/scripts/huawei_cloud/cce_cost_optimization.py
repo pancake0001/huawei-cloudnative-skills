@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import mean
 from typing import Any, Dict, Iterable, Optional
 
-from . import cce, cce_hpa, cce_metrics
+from . import cce, cce_hpa, cce_metrics, kubectl_cce
 
 
 DEFAULT_EXCLUDED_NAMESPACES = ("kube-system",)
@@ -73,6 +73,25 @@ def _node_metric_map(response: Dict[str, Any], list_name: str) -> dict[str, Dict
             **_stats(item),
         }
     return rows
+
+
+def _window_has_coverage(response: Dict[str, Any], hours: int) -> bool:
+    if not response.get('success'):
+        return False
+    for key in ('cpu_top_n', 'memory_top_n'):
+        rows = response.get('metrics', {}).get(key) or []
+        if not rows:
+            return False
+        for row in rows:
+            timestamps = []
+            for point in row.get('time_series') or []:
+                try:
+                    timestamps.append(float(point[0] if isinstance(point, (list, tuple)) else point.get('timestamp')))
+                except (TypeError, ValueError, IndexError, AttributeError):
+                    continue
+            if len(timestamps) < 3 or max(timestamps) - min(timestamps) < hours * 3600 * 0.5:
+                return False
+    return True
 
 
 def _matcher_clause(
@@ -623,10 +642,10 @@ def analyze_cce_cost_optimization(
 
     raw = {
         "nodepools": cce.list_cce_node_pools(region, cluster_id, ak, sk, project_id, limit=100),
-        "nodes": cce.get_kubernetes_nodes(region, cluster_id, ak, sk, project_id),
-        "pods": cce.get_kubernetes_pods(region, cluster_id, ak, sk, project_id),
-        "deployments": cce.get_kubernetes_deployments(region, cluster_id, ak, sk, project_id),
-        "hpas": cce_hpa.list_cce_hpas(region, cluster_id, ak, sk, project_id, include_system=False),
+        "nodes": kubectl_cce.get_nodes(region, cluster_id, ak, sk, project_id),
+        "pods": kubectl_cce.get_pods(region, cluster_id, ak, sk, project_id),
+        "deployments": kubectl_cce.get_deployments(region, cluster_id, ak, sk, project_id),
+        "hpas": kubectl_cce.get_hpas(region, cluster_id, ak, sk, project_id, include_system=False),
         "node_metrics_short": cce_metrics.get_cce_node_metrics_topN(
             region, cluster_id, ak, sk, project_id, top_n=top_n, hours=short_hours
         ),
@@ -675,6 +694,20 @@ def analyze_cce_cost_optimization(
     oversized_requests, request_gaps = _oversized_request_rows(
         raw["pods"], raw["request_ratio_short"], raw["request_ratio_long"], excluded, business
     )
+    coverage = {short_label: _window_has_coverage(raw['node_metrics_short'], short_hours),
+                long_label: _window_has_coverage(raw['node_metrics_long'], long_hours)}
+    request_coverage = {short_label: _window_has_coverage(raw['request_ratio_short'], short_hours),
+                        long_label: _window_has_coverage(raw['request_ratio_long'], long_hours)}
+    for label, complete in coverage.items():
+        if not complete:
+            data_gaps.append(f'{label}: insufficient CPU/memory observation coverage for utilization conclusions')
+            for key in ('cpu_below_30_percent', 'memory_below_30_percent', 'overall_low_utilization'):
+                cluster_util[label][key] = None
+    if not all(coverage.values()):
+        low_nodes = []
+    if not all(request_coverage.values()):
+        oversized_requests = []
+        request_gaps.append('insufficient pod request observation coverage; cross-window request optimization signals suppressed')
     elasticity = _elasticity(
         raw["nodepools"],
         raw["hpas"],
@@ -689,6 +722,10 @@ def analyze_cce_cost_optimization(
         hpa_target_cpu_utilization,
         hpa_target_memory_utilization,
     )
+    recommendations = _recommendations(cluster_util, low_nodes, oversized_requests, elasticity)
+    if not all(coverage.values()) or not all(request_coverage.values()):
+        recommendations = [item for item in recommendations if not item.startswith('No strong cost optimization signal')]
+        recommendations.append('Insufficient observation coverage for cross-window cost optimization conclusions.')
 
     result: Dict[str, Any] = {
         "success": True,
@@ -706,6 +743,8 @@ def analyze_cce_cost_optimization(
         },
         "inventory": _inventory(raw["nodes"], raw["nodepools"], raw["pods"], raw["deployments"], raw["hpas"]),
         "cluster_utilization": cluster_util,
+        "observation_coverage": coverage,
+        "request_observation_coverage": request_coverage,
         "node_utilization": nodes,
         "low_utilization": {
             "threshold_percent": LOW_UTILIZATION_THRESHOLD,
@@ -723,7 +762,7 @@ def analyze_cce_cost_optimization(
             "oversized_requests": oversized_requests,
         },
         "elasticity": elasticity,
-        "recommendations": _recommendations(cluster_util, low_nodes, oversized_requests, elasticity),
+        "recommendations": recommendations,
         "data_gaps": data_gaps + request_gaps,
         "promql": {
             "request_cpu": cpu_request_query,

@@ -36,13 +36,6 @@ warnings.filterwarnings('ignore')
 from .common import create_cce_client, get_credentials_with_region, get_project_id_for_region
 from .cce import (
     get_cce_kubeconfig,
-    get_kubernetes_deployments,
-    get_kubernetes_events,
-    get_kubernetes_ingresses,
-    get_kubernetes_namespaces,
-    get_kubernetes_nodes,
-    get_kubernetes_pods,
-    get_kubernetes_services,
     list_cce_addons,
     list_cce_cluster_nodes,
     list_cce_clusters,
@@ -50,6 +43,10 @@ from .cce import (
     scale_cce_workload,
     resize_node_pool,
 )
+from .kubectl_cce import (get_deployments as get_kubernetes_deployments, get_events as get_kubernetes_events,
+                          get_ingresses as get_kubernetes_ingresses, get_namespaces as get_kubernetes_namespaces,
+                          get_nodes as get_kubernetes_nodes, get_pods as get_kubernetes_pods,
+                          get_services as get_kubernetes_services)
 from .aom import get_aom_prom_metrics_http, list_aom_instances
 from .elb import get_elb_metrics
 from .network import get_eip_metrics, list_eip_addresses, list_nat_gateways, list_security_groups, list_vpc_networks

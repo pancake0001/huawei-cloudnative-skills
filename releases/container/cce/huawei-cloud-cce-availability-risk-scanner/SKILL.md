@@ -10,21 +10,15 @@ tags: [cce, availability, risk-scanner, inspection]
 
 # Huawei Cloud CCE Availability Risk Scanner
 
-> **⚠️ Execution Method (Must Read): This skill executes queries via the local Python dispatcher script. Using hcloud, openstack, or other CLI tools or direct
-> API calls is prohibited.**
->
-> - The dispatcher script is located at `scripts/huawei-cloud.py` within the skill directory
-> - All scripts and environment check scripts are inside the skill package. **You must use `skill action=exec` to execute them. Do not run them directly in a
->   shell.**
-> - **Do not attempt hcloud, openstack, curl IAM, or any other CLI/API methods. This skill does not depend on those tools.**
-> - **All paths are relative to the skill directory, which is the directory where this SKILL.md is located.**
+> Run the bundled Python dispatcher at `scripts/huawei-cloud.py`. Kubernetes inventory is read through `kubectl cce` with an explicit cluster ID, region and resolved project ID; no cluster EIP or kubeconfig is required.
+> The main scanner verifies a UUID with CCE ShowCluster; an input name must uniquely and exactly match a listed cluster before verification. Missing, invalid or ambiguous targets stop the operation.
 
 ## Overview
 
 This skill scans Huawei Cloud CCE clusters for availability risks. It performs read-only checks, produces risk-rated reports, and generates remediation plans
 with YAML suggestions. It does NOT directly modify workloads, PDBs, affinity rules, probes, node pools, or cluster configuration.
 
-**Architecture**: Python dispatcher (`scripts/huawei-cloud.py`) → Huawei Cloud Python SDK + Kubernetes client → Nodes, Pods, Deployments, StatefulSets,
+**Architecture**: Python dispatcher (`scripts/huawei-cloud.py`) → Huawei Cloud Python SDK + kubectl cce → Nodes, Pods, Deployments, StatefulSets,
 DaemonSets, PDBs, Services, Ingresses, Events, Metrics → Risk classification → Remediation plan → Reports
 
 **Related Skills**:
@@ -67,7 +61,9 @@ DaemonSets, PDBs, Services, Ingresses, Events, Metrics → Risk classification �
 
 ### 1. Python Requirements (MANDATORY)
 
-- Python >= 3.6 installed
+- Python >= 3.10 installed, plus `kubectl` and the `kubectl-cce` plugin. Use `huawei-cloud-kubectl-cce-installer` if needed.
+- Kubernetes data is read namespace by namespace with pagination. The plugin is called with `--cce-insecure-upstream-tls=true`, which disables upstream certificate verification and has security implications.
+- The embedded SDK and AOM collectors do not yet consistently propagate STS security tokens; temporary AK/SK credentials are not supported end to end.
 - Required packages: `huaweicloudsdkcore`, `huaweicloudsdkcce`, `huaweicloudsdkaom`, `huaweicloudsdkhss`, `huaweicloudsdkvpc`, `huaweicloudsdkecs`,
   `huaweicloudsdkces`, `huaweicloudsdkevs`, `huaweicloudsdkeip`, `huaweicloudsdkelb`, `huaweicloudsdkiam`, `kubernetes`
 - Verify: `python3 --version`
@@ -107,7 +103,7 @@ export HUAWEI_REGION=cn-north-4
 | `HUAWEI_SK`             | Yes      | Huawei Cloud Secret Key                             |
 | `HUAWEI_REGION`         | No       | Default region (overrides `region` param if set)    |
 | `HUAWEI_PROJECT_ID`     | No       | Project ID (auto-obtained via IAM API when not set) |
-| `HUAWEI_SECURITY_TOKEN` | No       | Required when using temporary AK/SK                 |
+| `HUAWEI_SECURITY_TOKEN` | No       | Plugin token only; the complete workflow does not yet support STS |
 
 ### 3. IAM Permission Requirements
 
@@ -119,7 +115,7 @@ export HUAWEI_REGION=cn-north-4
 | CCE nodepool read   | CCE              | `huawei_list_cce_nodepools`                                                                                       |
 | CCE addon read      | CCE              | `huawei_list_cce_addons`                                                                                          |
 | AOM metrics read    | AOM              | `huawei_get_cce_node_metrics`, `huawei_get_cce_node_metrics_topN`, `huawei_get_aom_metrics`                       |
-| Kubernetes API read | CCE (kubeconfig) | `huawei_get_cce_pods`, `huawei_get_cce_deployments`, `huawei_list_cce_statefulsets`, `huawei_list_cce_daemonsets` |
+| Kubernetes API read | CCE gateway (`kubectl cce`) | `huawei_get_cce_pods`, `huawei_get_cce_deployments`, `huawei_list_cce_statefulsets`, `huawei_list_cce_daemonsets` |
 
 **Permission Failure Handling**:
 
@@ -311,7 +307,7 @@ See [Verification Method](references/verification-method.md) for step-by-step ve
 - **Read-only by design** — this skill does NOT modify workloads, PDBs, probes, affinity, node pools, or cluster configuration
 - **Remediation hand-off** — all mutation suggestions are handed off to `huawei-cloud-cce-auto-remediation-runner` with `requires_confirmation: true`
 - **Never expose or log AK/SK or environment variable values**
-- **All actions are executed via `python3 scripts/huawei-cloud.py <action>`; do not use hcloud CLI or direct API calls**
+- Invoke skill actions through `python3 scripts/huawei-cloud.py <action>`; the dispatcher uses `kubectl cce` for Kubernetes inventory.
 - **Data gaps** — when CCE managed control plane does not expose master nodes, the scan marks this as a data gap and recommends verifying in the CCE console/API
 - **Gateway keywords** — default keywords cover common gateway implementations; custom gateways can be added via `gateway_keywords` parameter
 - **`kube-system` exclusion** — business risk scanning excludes `kube-system` by default, but core addons (CoreDNS, nginx-ingress, ingress-nginx) are still

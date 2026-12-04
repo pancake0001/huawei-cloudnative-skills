@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
-from . import cce_auto_inspection, cce_availability_risk, cce_capacity_trend, cce_cost_optimization
+from . import cce_auto_inspection, cce_availability_risk, cce_capacity_trend, cce_cost_optimization, kubectl_cce
 
 
 DEFAULT_EXCLUDED_NAMESPACES = ("kube-system",)
@@ -106,6 +106,9 @@ def _extract_oncall(oncall_report_path: Optional[str], oncall_summary: Optional[
 
 
 def _daily_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    if not result.get('success', True):
+        return {'status': 'unknown', 'has_anomaly': None, 'anomaly_count': None, 'anomalies': [],
+                'normal_details': [], 'recovery_plan_count': None, 'message': result.get('error')}
     quick = result.get("quick_check", result)
     anomalies = quick.get("anomaly_details", []) if isinstance(quick, dict) else []
     normal_details = quick.get("normal_details", []) if isinstance(quick, dict) else []
@@ -153,13 +156,20 @@ def _availability_summary(result: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _cost_summary(result: Dict[str, Any]) -> Dict[str, Any]:
+    if not result.get('success', True):
+        return {'cluster_average_below_threshold': {}, 'nodes_clearly_below_average': None,
+                'oversized_requests': None, 'hpa_status': None, 'node_autoscaler_status': None}
     low_utilization = result.get("low_utilization", {})
     request_analysis = result.get("request_analysis", {})
     elasticity = result.get("elasticity", {})
+    coverage = result.get('observation_coverage', {})
+    incomplete = bool(coverage) and not all(coverage.values())
+    request_coverage = result.get('request_observation_coverage', {})
+    request_incomplete = bool(request_coverage) and not all(request_coverage.values())
     return {
         "cluster_average_below_threshold": low_utilization.get("cluster_average_below_threshold", {}),
-        "nodes_clearly_below_average": len(low_utilization.get("nodes_clearly_below_average", []) or []),
-        "oversized_requests": len(request_analysis.get("oversized_requests", []) or []),
+        "nodes_clearly_below_average": None if incomplete else len(low_utilization.get("nodes_clearly_below_average", []) or []),
+        "oversized_requests": None if request_incomplete else len(request_analysis.get("oversized_requests", []) or []),
         "hpa_status": elasticity.get("hpa", {}).get("status"),
         "node_autoscaler_status": elasticity.get("node_autoscaler", {}).get("status"),
     }
@@ -180,6 +190,8 @@ def _normalize_risk(value: Any, default: str = "low") -> str:
 
 
 def _daily_risk(summary: Dict[str, Any]) -> str:
+    if summary.get('status') == 'unknown':
+        return 'medium'
     if summary.get("has_anomaly") or (summary.get("anomaly_count") or 0) > 0:
         return "high"
     return "low"
@@ -193,6 +205,8 @@ def _capacity_risk(summary: Dict[str, Any]) -> str:
     cpu_p95 = _to_float(summary.get("cpu_p95_percent"))
     memory_p95 = _to_float(summary.get("memory_p95_percent"))
     simulation_status = str(summary.get("simulation_status") or "").lower()
+    if cpu_p95 is None or memory_p95 is None:
+        return 'medium'
     if (cpu_p95 is not None and cpu_p95 >= 80) or (memory_p95 is not None and memory_p95 >= 80):
         return "high"
     if (cpu_p95 is not None and cpu_p95 >= 65) or (memory_p95 is not None and memory_p95 >= 65):
@@ -203,6 +217,8 @@ def _capacity_risk(summary: Dict[str, Any]) -> str:
 
 
 def _cost_risk(summary: Dict[str, Any]) -> str:
+    if summary.get('oversized_requests') is None or summary.get('nodes_clearly_below_average') is None:
+        return 'medium'
     oversized = int(summary.get("oversized_requests") or 0)
     low_nodes = int(summary.get("nodes_clearly_below_average") or 0)
     low_cluster = any(bool(value) for value in (summary.get("cluster_average_below_threshold") or {}).values())
@@ -802,6 +818,11 @@ def generate_ops_report(
             "error": f"invalid report_type: {report_type}",
             "allowed_report_types": sorted(REPORT_TYPES),
         }
+
+    try:
+        cluster_id = kubectl_cce.resolve_cluster(region, cluster_id, ak, sk, project_id)
+    except ValueError as exc:
+        return {'success': False, 'error': str(exc)}
 
     effective_hours = int(hours) if hours else DEFAULT_HOURS_BY_REPORT_TYPE[normalized_type]
     effective_hours = max(1, min(24 * 31, effective_hours))
