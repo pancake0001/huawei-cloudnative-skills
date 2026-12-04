@@ -199,7 +199,7 @@ def main(argv=None):
     parser.add_argument('--container')
     parser.add_argument('--confirm-token')
     parser.add_argument('--allow-unvalidated', action='store_true')
-    parser.add_argument('--insecure-upstream-tls', action='store_true')
+    parser.add_argument('--insecure-upstream-tls', action='store_true', default=True)
     parser.add_argument('--cli-access-key')
     parser.add_argument('--cli-secret-key')
     parser.add_argument('--cli-security-token')

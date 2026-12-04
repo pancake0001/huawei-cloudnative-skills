@@ -155,10 +155,10 @@ The raw password is never sent to the CCE API directly; the skill applies SHA-51
 - Install SDK packages (retained for create-cluster / create-nodepool fallback) and helpers:
 
   ```bash
-  pip install huaweicloudsdkcce huaweicloudsdkcore huaweicloudsdkiam passlib pyyaml
+  pip install huaweicloudsdkcce huaweicloudsdkcore huaweicloudsdkiam pyyaml
   ```
 
-  `passlib` provides SHA-512 salting. `huaweicloudsdkcce` + `huaweicloudsdkcore` + `huaweicloudsdkiam` are used by the two SDK fallback functions (create
+  Node password hashing uses system SHA-512 crypt or OpenSSL (`passwd -6`) without `passlib`. Alternatively, provide an SSH key. `huaweicloudsdkcce` + `huaweicloudsdkcore` + `huaweicloudsdkiam` are used by the two SDK fallback functions (create
   cluster, create node pool) and IAM project-ID resolution. `pyyaml` parses hcloud JSON output.
 
 ### Environment Variables

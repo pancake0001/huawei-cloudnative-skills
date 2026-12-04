@@ -134,6 +134,7 @@ def test_confirmed_scale_calls_only_scoped_kubectl():
     assert result['success'] and result['risk_level'] == 'R1'
     cmd = execute.call_args.args[0]
     assert cmd[:2] == ['kubectl', 'cce'] and '--project-id=project' in cmd
+    assert '--cce-insecure-upstream-tls=true' in cmd
     assert '-n' in cmd and 'test' in cmd and '--replicas=2' in cmd
 
 

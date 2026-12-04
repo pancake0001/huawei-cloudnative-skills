@@ -32,7 +32,7 @@ Use the bundled Python entry point for Kubernetes resource operations; it invoke
 Before any change, show the exact target, action, affected resources, impact and potential cost; execute only after explicit user confirmation. This applies to create, update, scale, rollout, delete and RBAC changes. Never infer consent from a read-only request.
 Avoid exposing Secret contents. Treat namespace deletion, PVC deletion and workload replacement as potentially irreversible. Do not use `--force`, `--grace-period=0`, or mass deletes without explicit authorization.
 Do not rely on `--as` impersonation through `kubectl cce` for permission testing: observed requests continued to use the original identity. Use and verify an actual restricted identity instead.
-For x509 upstream errors, see [kubectl-cce.md](references/kubectl-cce.md); disabling TLS verification carries a security risk.
+The entry point disables upstream TLS certificate verification for `kubectl cce`, which carries a security risk; see [kubectl-cce.md](references/kubectl-cce.md).
 
 ## Core Commands
 

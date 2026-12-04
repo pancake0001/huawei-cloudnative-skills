@@ -32,7 +32,7 @@ kubectl cce --help
 
 # Python SDK retained for create-cluster / create-nodepool fallback
 python3 -c "import huaweicloudsdkcce; print('cce sdk ok')"
-python3 -c "import passlib; print('passlib ok')"
+openssl passwd -help
 python3 -c "import yaml; print('pyyaml ok')"
 ```
 
