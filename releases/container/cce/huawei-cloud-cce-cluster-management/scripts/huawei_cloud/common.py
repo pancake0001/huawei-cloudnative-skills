@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import string
+import subprocess
 import sys
 import uuid
 import warnings
@@ -360,13 +361,25 @@ def generate_random_password(length: int = 16) -> str:
 
 def salt_password(password: str) -> str:
     """SHA-512 crypt + base64 encode, per CCE API requirement."""
+    if not isinstance(password, str) or any(c in password for c in '\r\n\0'):
+        raise ValueError('Node password must be a single line without null bytes')
+    salt = ''.join(secrets.choice(string.ascii_letters + string.digits + './') for _ in range(16))
+    setting = '$6$rounds=5000$' + salt
+    hashed = None
     try:
-        from passlib.hash import sha512_crypt
-        hashed = sha512_crypt.using(rounds=5000).hash(password)
-    except ImportError:
         import crypt
-        salt = '$6$' + ''.join(secrets.choice(string.ascii_letters + string.digits + './') for _ in range(16))
-        hashed = crypt.crypt(password, salt)
+        hashed = crypt.crypt(password, setting)
+    except (ImportError, OSError, ValueError):
+        pass
+    if not hashed or not hashed.startswith(setting + '$'):
+        try:
+            result = subprocess.run(['openssl', 'passwd', '-6', '-salt', 'rounds=5000$' + salt, '-stdin'],
+                                    input=password + '\n', capture_output=True, text=True, timeout=10)
+            hashed = result.stdout.strip() if result.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired):
+            hashed = None
+    if not hashed or not re.fullmatch(re.escape(setting) + r'\$[./A-Za-z0-9]{86}', hashed):
+        raise RuntimeError('SHA-512 crypt is unavailable; provide an SSH key or install OpenSSL with passwd -6 support')
     return base64.b64encode(hashed.encode('utf-8')).decode('utf-8')
 
 def resolve_node_login(ssh_key=None, password=None):

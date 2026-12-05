@@ -28,7 +28,10 @@ def create_cce_cluster(params: Dict[str, str]) -> Dict[str, Any]:
     vpc_id = params["vpc_id"]
     subnet_id = params["subnet_id"]
     cluster_version = params.get("cluster_version")  # None = API latest
-    cluster_type = params.get("cluster_type", "VirtualMachine")
+    cluster_type = params.get("cluster_type", "Turbo")
+    category = "CCE" if cluster_type in ("CCE", "VirtualMachine") else cluster_type
+    if category not in ("CCE", "Turbo"):
+        return {"success": False, "error": "cluster_type must be Turbo or CCE"}
     container_network_type = params.get("container_network_type", "eni")  # Turbo default
     container_network_cidr = params.get("container_network_cidr")
     service_network_cidr = params.get("service_network_cidr")
@@ -54,7 +57,7 @@ def create_cce_cluster(params: Dict[str, str]) -> Dict[str, Any]:
     try:
         from huaweicloudsdkcce.v3 import (
             CreateClusterRequest, Cluster, ClusterMetadata, ClusterSpec,
-            ContainerNetwork, HostNetwork, EniNetwork, NetworkSubnet, ServiceNetwork,
+            ContainerNetwork, HostNetwork, EniNetwork, NetworkSubnet, ServiceNetwork, MasterSpec,
         )
 
         client = create_cce_client(region, ctx.ak, ctx.sk, ctx.project_id, ctx.security_token)
@@ -69,7 +72,8 @@ def create_cce_cluster(params: Dict[str, str]) -> Dict[str, Any]:
             container_network.cidr = container_network_cidr
 
         cluster_spec = ClusterSpec(
-            type=cluster_type,
+            category=category,
+            type="VirtualMachine",
             host_network=host_network,
             container_network=container_network,
         )
@@ -77,6 +81,8 @@ def create_cce_cluster(params: Dict[str, str]) -> Dict[str, Any]:
             cluster_spec.version = cluster_version
         if flavor_id:
             cluster_spec.flavor = flavor_id
+        if params.get("availability_zone"):
+            cluster_spec.masters = [MasterSpec(availability_zone=params["availability_zone"])]
         if neutron_id:
             cluster_spec.eni_network = EniNetwork(subnets=[NetworkSubnet(subnet_id=neutron_id)])
         if service_network_cidr:

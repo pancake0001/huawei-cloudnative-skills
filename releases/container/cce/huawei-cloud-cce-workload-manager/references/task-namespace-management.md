@@ -1,0 +1,154 @@
+# Task: Namespace Management
+
+## Overview
+
+Kubernetes namespaces provide the organizational foundation for all resources in a cluster. Namespaces isolate resources, enable multi-tenant environments, and
+serve as scope boundaries for RBAC policies, resource quotas, and network policies. This task covers creating, listing, describing, and deleting namespaces in
+CCE clusters.
+
+## Operations Catalog
+
+| Operation            | Method | Description      | Key Parameters               |
+| -------------------- | ------ | ---------------- | ---------------------------- |
+| `create namespace`   | POST   | 创建命名空间     | `<name>` (required)          |
+| `get namespaces`     | GET    | 列出命名空间列表 | (none)                       |
+| `describe namespace` | GET    | 获取命名空间详情 | `<name>` (required)          |
+| `delete namespace`   | DELETE | 删除命名空间     | `<name>` (required, CAUTION) |
+
+## Workflows
+
+### W1: Create a Namespace
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace <name>
+```
+
+**Examples**:
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace production
+
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace staging
+
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace development
+```
+
+**Post-creation Verification**:
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespace <name>
+```
+
+Expected: Namespace appears in list with `Active` status.
+
+### W2: List Namespaces
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespaces
+```
+
+With additional detail:
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespaces -o wide
+
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespaces -o yaml
+```
+
+**Response Fields**:
+
+- `NAME`: Namespace name
+- `STATUS`: Current status (`Active` or `Terminating`)
+- `AGE`: Time since creation
+
+### W3: Describe a Namespace
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" describe namespace <name>
+```
+
+**Response Fields**:
+
+- `Name`: Namespace name
+- `Labels`: Key-value labels on the namespace
+- `Annotations`: Key-value annotations on the namespace
+- `Status`: Current phase (`Active` or `Terminating`)
+- `Resource Quotas`: Applied resource limits (CPU, memory, pod count, etc.)
+- `Limit Ranges`: Default and limit constraints for containers
+
+### W4: Delete a Namespace
+
+⚠️ **CAUTION**: Deleting a namespace deletes ALL resources within it (deployments, pods, services, configmaps, secrets, PVCs, etc.). This is irreversible.
+Always confirm with the user before deletion.
+
+**Pre-deletion Checklist**:
+
+1. List all resources in the namespace to verify what will be deleted
+2. Confirm with the user that deletion is intended
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get all -n <name>
+
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" delete namespace <name>
+```
+
+**Post-deletion Verification**:
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespace <name>
+```
+
+Expected: Namespace not found error, or namespace shows `Terminating` status during graceful shutdown.
+
+## Namespace Best Practices
+
+- Always specify `-n <namespace>` when running kubectl commands — the default namespace may be empty or contain unrelated resources
+- Use per-environment namespaces (e.g., `prod`, `staging`, `dev`) to isolate deployments
+- Never delete a namespace without explicit user confirmation — all resources within it are permanently removed
+- Apply resource quotas to prevent any single namespace from consuming excessive cluster resources
+- Use labels on namespaces for organizational grouping (e.g., `env: production`, `team: backend`)
+- Avoid using the `default` namespace for production workloads
+
+## Common Scenarios
+
+### S1: Create Environment Namespaces
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace prod
+
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace staging
+
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace dev
+```
+
+### S2: Verify Namespace Exists Before Deployment
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get namespace prod
+```
+
+If the namespace does not exist, create it first:
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" create namespace prod
+```
+
+Then deploy resources:
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f deployment.yaml -n prod
+```
+
+### S3: Clean Up Test Namespace
+
+Before deletion, review resources:
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get all,configmaps,secrets,pvc -n test-env
+```
+
+After confirming with the user:
+
+```bash
+kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" delete namespace test-env
+```

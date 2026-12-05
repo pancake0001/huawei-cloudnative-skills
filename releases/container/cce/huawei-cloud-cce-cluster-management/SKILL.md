@@ -155,10 +155,10 @@ The raw password is never sent to the CCE API directly; the skill applies SHA-51
 - Install SDK packages (retained for create-cluster / create-nodepool fallback) and helpers:
 
   ```bash
-  pip install huaweicloudsdkcce huaweicloudsdkcore huaweicloudsdkiam passlib pyyaml
+  pip install huaweicloudsdkcce huaweicloudsdkcore huaweicloudsdkiam pyyaml
   ```
 
-  `passlib` provides SHA-512 salting. `huaweicloudsdkcce` + `huaweicloudsdkcore` + `huaweicloudsdkiam` are used by the two SDK fallback functions (create
+  Node password hashing uses system SHA-512 crypt or OpenSSL (`passwd -6`) without `passlib`. Alternatively, provide an SSH key. `huaweicloudsdkcce` + `huaweicloudsdkcore` + `huaweicloudsdkiam` are used by the two SDK fallback functions (create
   cluster, create node pool) and IAM project-ID resolution. `pyyaml` parses hcloud JSON output.
 
 ### Environment Variables
@@ -241,7 +241,8 @@ If a required `cluster_id` is missing, or any supplied `cluster_id` is invalid, 
 | ------------------------ | -------- | ---------- | --------------------------------------------------------------------- |
 | `cluster_name`           | ✅       | —          | Cluster name, recommended `<env>-<app>-cluster`                       |
 | `cluster_id`             | Operation-specific | N/A | Target CCE cluster UUID, or an exact cluster name resolved and verified through hcloud. Required for cluster-scoped query, control, node-pool, and node operations; not required when creating a cluster. |
-| `cluster_type`           | ❌       | `Turbo`    | Cluster type (Turbo/VirtualMachine)                                   |
+| `cluster_type`           | ❌       | `Turbo`    | Cluster category (`Turbo` or `CCE`; `VirtualMachine` is a legacy alias for `CCE`) |
+| `availability_zone`      | ❌       | API default | Control-plane availability zone, such as `cn-north-4a`               |
 | `container_network_type` | ❌       | `eni`      | Container network type, `eni` for Turbo clusters                      |
 | `cluster_version`        | ❌       | API latest | Kubernetes version, auto-select latest if omitted                     |
 | `vpc_id`                 | ✅       | —          | VPC ID                                                                |

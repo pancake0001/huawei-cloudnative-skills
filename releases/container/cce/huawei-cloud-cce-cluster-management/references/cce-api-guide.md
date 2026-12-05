@@ -18,7 +18,7 @@ curl -sSL https://cn-north-4-hdn-koocli.obs.cn-north-4.myhuaweicloud.com/cli/lat
 #   install per https://kubernetes.io/docs/tasks/tools/
 
 # Python SDK retained ONLY for create-cluster / create-nodepool fallback
-pip install huaweicloudsdkcce huaweicloudsdkcore passlib pyyaml
+pip install huaweicloudsdkcce huaweicloudsdkcore pyyaml
 ```
 
 ## Authentication

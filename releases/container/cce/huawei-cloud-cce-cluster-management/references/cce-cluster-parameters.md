@@ -103,18 +103,7 @@ The script automatically validates password complexity and returns an error mess
 > **Important: The CCE API requires the password field to be SHA-512 salted encrypted and then base64 encoded. Raw passwords cannot be passed directly. The
 > skill handles this automatically via `common.salt_password`.**
 
-Encryption steps (reference only — the skill does this for you):
-
-```python
-from passlib.hash import sha512_crypt
-import base64
-
-hashed = sha512_crypt.using(rounds=5000).hash("raw_password")
-salted_b64 = base64.b64encode(hashed.encode("utf-8")).decode("utf-8")
-# salted_b64 is the value for the UserPassword.password field
-```
-
-Dependency required: `pip install passlib`
+The skill uses SHA-512 crypt with 5000 rounds and base64-encodes the result. It tries the Python standard-library `crypt` module where supported, then OpenSSL `passwd -6`; it does not require `passlib`. If neither is available, use an SSH key or install a compatible OpenSSL.
 
 ### Optional Parameters
 
@@ -176,15 +165,7 @@ skill applies this automatically via `common.salt_password`.
 
 Reference: [CCE Password Salting and Encryption](https://support.huaweicloud.com/api-cce/add-salt.html)
 
-### Python Example
-
-```python
-from passlib.hash import sha512_crypt
-import base64
-
-hashed = sha512_crypt.using(rounds=5000).hash("raw_password")
-salted_password = base64.b64encode(hashed.encode("utf-8")).decode("utf-8")
-```
+The skill handles this automatically using system SHA-512 crypt or OpenSSL. Passwords are sent to OpenSSL through standard input, not command-line arguments.
 
 ### Password Complexity Requirements
 

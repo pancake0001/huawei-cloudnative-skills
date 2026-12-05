@@ -48,11 +48,12 @@ def test_kubectl_cce_forwards_flags_when_injected():
 
 def test_kubectl_cce_env_mode_no_flags():
     os.environ["HW_ACCESS_KEY"], os.environ["HW_SECRET_KEY"] = "EAK", "ESK"
-    ctx = resolve_credentials(region="cn-north-4", fetch_project_id=False)
+    ctx = resolve_credentials(project_id="PID", region="cn-north-4", fetch_project_id=False)
     with mock.patch.object(hr.subprocess, "run") as m:
         m.return_value = mock.Mock(returncode=0, stdout="ok", stderr="")
         kubectl_cce(ctx, "cn-north-4", "c1", ["get", "nodes"])
     cmd = m.call_args.args[0]
+    assert "--project-id=PID" in cmd
     assert not any(c.startswith("--cli-access-key") for c in cmd)
     assert m.call_args.kwargs["env"].get("HW_ACCESS_KEY") == "EAK"
 
