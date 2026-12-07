@@ -11,8 +11,7 @@ priority, password salting/encryption, and ENI flavor compatibility.
 | ----------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | `region`          | Huawei Cloud region   | `cn-north-4`                                                                                                                     |
 | `cluster_name`    | Cluster name          | `my-cluster`                                                                                                                     |
-| `cluster_version` | Kubernetes version    | **Omit for latest** (API selects the newest supported version); specify (e.g., `v1.28`) only when a specific version is required |
-| `flavor_id`       | Cluster specification | `cce.s1.small`                                                                                                                   |
+| `flavor_id`       | Cluster specification | `cce.s1.small`; required for confirmation                                                                                        |
 | `vpc_id`          | VPC ID                | `vpc-xxx`                                                                                                                        |
 | `subnet_id`       | Subnet ID             | `subnet-xxx`                                                                                                                     |
 
@@ -20,7 +19,8 @@ priority, password salting/encryption, and ENI flavor compatibility.
 
 | Parameter                | Description                   | Default Value                     |
 | ------------------------ | ----------------------------- | --------------------------------- |
-| `cluster_type`           | Cluster type                  | `VirtualMachine`                  |
+| `cluster_type`           | Cluster category              | `Turbo`; `VirtualMachine` is an alias for `CCE` |
+| `cluster_version`        | Kubernetes version            | API-selected when omitted         |
 | `container_network_type` | Container network type        | `eni` (Turbo)                     |
 | `container_network_cidr` | Container network CIDR        | Auto-assigned                     |
 | `eni_subnet_id`          | ENI subnet ID (Turbo cluster) | Empty (falls back to `subnet_id`) |
@@ -34,22 +34,16 @@ priority, password salting/encryption, and ENI flavor compatibility.
 
 When creating a CCE Turbo (ENI network) cluster, set:
 
-- `cluster_type=VirtualMachine` (the Turbo cluster's category is automatically determined by the API based on `container_network_type`)
+- `cluster_type=Turbo` (the default; the script sets `spec.category` to `Turbo`)
 - `container_network_type=eni` (the default)
-- `flavor_id` can use any specification such as `cce.s1.small`
+- `flavor_id` identifies the cluster specification, for example `cce.s1.small`; use a specification supported in the target region and cluster category.
 
-The `spec.category` returned by the API will automatically become `Turbo`. For Turbo clusters, the skill resolves `neutron_subnet_id` via
+For Turbo clusters, the skill resolves `neutron_subnet_id` via
 `hcloud VPC ShowSubnet` (using `eni_subnet_id` if provided, otherwise `subnet_id`) and attaches it to the request.
 
 ## Cluster Specifications
 
-| Specification   | Description             | Applicable Scenario      |
-| --------------- | ----------------------- | ------------------------ |
-| `cce.s1.small`  | Small scale, 50 nodes   | Development & testing    |
-| `cce.s1.medium` | Medium scale, 200 nodes | Production environment   |
-| `cce.s1.large`  | Large scale, 1000 nodes | Large-scale applications |
-| `cce.s2.small`  | HA small scale          | HA testing               |
-| `cce.s2.medium` | HA medium scale         | HA production            |
+`flavor_id` sets the CCE cluster specification, not the ECS node flavor. Confirm the available cluster specifications and their capacity and availability characteristics for the target region and category before selection. The guarded creation entry point requires a chosen specification before it issues a confirmation token. Node and node-pool creation use a separate `flavor` parameter, for example `c7.large.2`.
 
 ## Node Pool Creation Parameters
 
@@ -64,7 +58,6 @@ The `spec.category` returned by the API will automatically become `Turbo`. For T
 | `availability_zone`  | Availability zone     | `cn-north-4a`     |
 | `root_volume_size`   | System disk size (GB) | `40`              |
 | `root_volume_type`   | System disk type      | `GPSSD`           |
-| `initial_node_count` | Initial node count    | `1`               |
 
 ### Login Authentication — Three-Level Priority
 
@@ -106,6 +99,8 @@ The script automatically validates password complexity and returns an error mess
 The skill uses SHA-512 crypt with 5000 rounds and base64-encodes the result. It tries the Python standard-library `crypt` module where supported, then OpenSSL `passwd -6`; it does not require `passlib`. If neither is available, use an SSH key or install a compatible OpenSSL.
 
 ### Optional Parameters
+
+`initial_node_count` is optional and defaults to `1`. For node-pool resizing, use the separate required `node_count` parameter as the desired total size; see [Tool Parameters](tool-parameters.md).
 
 | Parameter             | Description                        | Default Value                    |
 | --------------------- | ---------------------------------- | -------------------------------- |
@@ -175,7 +170,9 @@ The skill handles this automatically using system SHA-512 crypt or OpenSSL. Pass
 
 ## Example
 
-### Create a Standard Cluster
+Cluster creation examples produce a preview. Only after explicit user confirmation, repeat the same command and credentials with `confirmation_token=<token>` from the preview. The token expires after five minutes and can be used once.
+
+### Create a Cluster Using the Default Turbo Category
 
 ```bash
 python3 huawei-cloud.py huawei_create_cce_cluster \
@@ -194,7 +191,7 @@ python3 huawei-cloud.py huawei_create_cce_cluster \
 python3 huawei-cloud.py huawei_create_cce_cluster \
   region=cn-north-4 \
   cluster_name=dev-turbo-cluster \
-  cluster_type=VirtualMachine \
+  cluster_type=Turbo \
   container_network_type=eni \
   flavor_id=cce.s1.small \
   vpc_id=vpc-xxx \
