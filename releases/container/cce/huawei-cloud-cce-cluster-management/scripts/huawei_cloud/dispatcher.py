@@ -9,7 +9,7 @@ import os
 from typing import Any, Dict, Optional
 
 from .hcloud_runner import resolve_cce_cluster_id, resolve_credentials, run
-from . import special_ops
+from . import confirmation, preflight, special_ops
 
 
 # ============================================================
@@ -53,8 +53,13 @@ SIMPLE_TOOLS = {
 # ============================================================
 
 SPECIAL_TOOLS = {
+    # Read-only task preparation
+    "huawei_prepare_cce_cluster": (preflight.prepare_cluster, ("region",)),
+    "huawei_prepare_cce_nodepool": (preflight.prepare_nodepool, ("region", "cluster_id")),
+    "huawei_prepare_cce_nodepool_resize": (preflight.prepare_nodepool_resize, ("region", "cluster_id")),
     # Cluster: create (hybrid SDK), bind/unbind EIP, kubeconfig
     "huawei_create_cce_cluster":    (special_ops.create_cce_cluster,    ("region", "cluster_name", "vpc_id", "subnet_id")),
+    "huawei_get_cce_cluster_status": (special_ops.get_cce_cluster_status, ("region", "cluster_id")),
     "huawei_bind_cce_cluster_eip":  (special_ops.bind_cce_cluster_eip,  ("region", "cluster_id")),
     "huawei_unbind_cce_cluster_eip": (special_ops.unbind_cce_cluster_eip, ("region", "cluster_id")),
     "huawei_get_cce_kubeconfig":     (special_ops.get_cce_kubeconfig,    ("region", "cluster_id")),
@@ -134,6 +139,62 @@ def is_registered_action(action: str) -> bool:
     return action in SIMPLE_TOOLS or action in SPECIAL_TOOLS
 
 
+def _create_cluster_guarded(params: Dict[str, str]) -> Dict[str, Any]:
+    allowed = {"region", "project_id", "ak", "sk", "_action", "confirmation_token", "confirm", "cluster_name", "vpc_id", "subnet_id", "eni_subnet_id", "cluster_type", "container_network_type", "flavor_id", "cluster_version", "availability_zone", "container_network_cidr", "service_network_cidr", "description", "wait_seconds", "poll_interval_seconds"}
+    unknown = sorted(set(params) - allowed)
+    if unknown:
+        return {"success": False, "error": "Unsupported creation parameters: " + ", ".join(unknown)}
+    try:
+        wait = int(params.get("wait_seconds", "0"))
+        interval = int(params.get("poll_interval_seconds", "15"))
+        if not 0 <= wait <= 900 or not 1 <= interval <= 60:
+            raise ValueError("wait_seconds must be 0-900 and poll_interval_seconds must be 1-60")
+    except (ValueError, TypeError) as exc:
+        return {"success": False, "error": str(exc)}
+    ctx = resolve_credentials(params.get("ak"), params.get("sk"), params.get("project_id"), params["region"])
+    if not ctx.ak or not ctx.sk:
+        return {"success": False, "error": "Credentials not provided."}
+    if not ctx.project_id:
+        return {"success": False, "error": "Unable to resolve project_id; provide the correct project_id explicitly"}
+    preview = preflight.prepare_cluster(params)
+    if not preview.get("success"):
+        return preview
+    if not preview.get("parameters_complete"):
+        preview["requires_confirmation"] = False
+        preview["status"] = "needs_input"
+        return preview
+    token = params.get("confirmation_token")
+    network = preview.get("network") or {}
+    binding = {**params, "_effective_parameters": preview.get("parameters"), "_effective_checks": preview.get("checks"), "_effective_network": {key: network.get(key) for key in ("node_subnet_id", "pod_eni_subnet_id", "pod_subnet_fallback", "eip")}}
+    try:
+        if not token:
+            return {"success": False, "requires_confirmation": True, "status": "preview", "risk_level": "R1", "preview": preview,
+                    "confirmation_token": confirmation.issue("huawei_create_cce_cluster", binding, ctx), "expires_in_seconds": confirmation.TTL_SECONDS,
+                    "message": "Review the network, unchecked items and potential charges; execute only after user confirmation."}
+        confirmation.consume(token, "huawei_create_cce_cluster", binding, ctx)
+    except (OSError, ValueError) as exc:
+        return {"success": False, "error": str(exc)}
+    result = special_ops.create_cce_cluster(params)
+    if not result.get("success"):
+        diagnostic = str(result.get("error", "Cluster creation failed"))
+        for secret in (ctx.ak, ctx.sk, ctx.security_token):
+            if secret:
+                diagnostic = diagnostic.replace(secret, "***")
+        result["error"] = diagnostic
+        result["status"] = "unknown"
+        result["hint"] = "Inspect CCE clusters and jobs before retrying; a request may have reached the service."
+        return result
+    result["status"] = "accepted"
+    if wait and result.get("cluster_id"):
+        state = special_ops.get_cce_cluster_status({**params, "cluster_id": result["cluster_id"]})
+        result["status"] = state.get("status", "unknown")
+        result["cluster_state"] = state
+        if not state.get("success"):
+            result["success"] = False
+            result["hint"] = "The creation request was accepted; query the cluster ID before retrying."
+    return result
+
+
 def dispatch_action(action: str, params: Dict[str, str]) -> Dict[str, Any]:
     """Dispatch an action to the appropriate handler."""
     params = dict(params)  # copy to avoid mutation
@@ -164,7 +225,7 @@ def dispatch_action(action: str, params: Dict[str, str]) -> Dict[str, Any]:
         error = _check_required(params, required)
         if error:
             return {"success": False, "error": error}
-        result = handler(params)
+        result = _create_cluster_guarded(params) if action == "huawei_create_cce_cluster" else handler(params)
     else:
         return {"success": False, "error": f"Unknown action: {action}"}
 

@@ -41,18 +41,30 @@ Use `python3 scripts/huawei-cloud.py <action>` with `--region`, `--cluster-id`, 
 | Actions | Risk | Requirements |
 | --- | --- | --- |
 | `list`, `get`, `logs`, `wait-ready` | R3 | `logs` requires a Pod name; `get` and `wait-ready` require a name; Secret output contains metadata only. `wait-ready` polls Deployment, StatefulSet or DaemonSet, with `--wait-seconds` from 1 to 900. |
+| `locate` | R3 | Requires `--name`; omit `--resource`. Searches exact Deployment, StatefulSet and DaemonSet names in the specified namespace and returns all matches. Ask the user when more than one matches. |
+| `prepare-scale` | R3 | Requires `--resource deployment` or `statefulset`, `--name`, and exactly one of `--replicas`, `--add-replicas`, or `--remove-replicas`. Reads the current desired replicas and namespace HPA targets; reports conflicts and never scales. |
+| `inspect-change` | R3 | Requires `--resource`, `--name`, and `--change-action delete`, `set-image`, or `rollout-undo`. For `set-image`, also provide `--container` and `--image`. Returns bounded target details or rollout revision numbers, not confirmation. |
+| `generate-manifest` | R3 | Generates one resource without applying it: `deployment` requires `--name` and `--image` (`--replicas` and `--port` optional); `service` requires `--name`, `--port`, and `--selector-app` and generates ClusterIP; `cronjob` requires `--name`, `--image`, and `--schedule` and is generated suspended. Review and complete configuration before creating. |
 | `create` | R2 for ConfigMap or Namespace; R1 otherwise | One local YAML/JSON object via `--manifest`; actual workloads and cloud-backed resources may incur costs. |
 | `apply`, `patch`, `scale`, `set-image`, `rollout-undo`, `cron-suspend`, `cron-resume` | R1 | Apply uses `--manifest`; patch uses `--patch-json` (never place sensitive values in arguments); scale uses `--replicas`; set-image uses `--container` and `--image`. Secret patch is unsupported. |
 | `delete` | R0 | A specific resource name; deletion can cause interruption or data loss. |
 
 All R2/R1/R0 actions must first run without `--confirm-token`. Review the redacted preview and the original manifest or patch with the user; after explicit confirmation repeat the exact request with the returned `--confirm-token`. The token is bound to the resolved target, request and credentials, expires after five minutes and can be used once. A changed request or expired token requires a new preview. Do not auto-confirm. Resource types are `deployment`, `statefulset`, `daemonset`, `job`, `cronjob`, `hpa`, `service`, `ingress`, `configmap`, `secret`, `pvc`, `pod`, `event`, and `namespace`; Pod and Event changes are not exposed. Namespace creation requires a Namespace manifest and `--namespace` matching its name.
 
+For a relative scaling request, use `prepare-scale` first and show current and target replicas plus any HPA warning. After the user confirms, call `scale` using the returned desired count as `--replicas` and current count as `--expected-replicas`, first without and then with its confirmation token. The latter sets kubectl's `--current-replicas` precondition; if the count changed, stop and repeat the preparation and confirmation. A matching count is not a lock against other changes, and an HPA may override the result.
+
+Failed read-only kubectl and hcloud commands reporting HTTP 429 / `TooManyRequests` retry at most three attempts with bounded backoff. Mutations are never automatically retried; if a write times out, inspect the resource before deciding the next step. Result `status=accepted` means a write request succeeded, not that the workload is ready; `wait-ready` returns `ready`, while timeout errors return `unknown`. Failures include a best-effort `error_type` and the diagnostic.
+
 Set `CLUSTER_ID`, `REGION`, `PROJECT_ID` and `NAMESPACE` from validated inputs, not guessed defaults:
 
 ```bash
 python3 scripts/huawei-cloud.py list --region "$REGION" --cluster-id "$CLUSTER_ID" --project-id "$PROJECT_ID" --namespace "$NAMESPACE" --resource deployment
 python3 scripts/huawei-cloud.py logs --region "$REGION" --cluster-id "$CLUSTER_ID" --project-id "$PROJECT_ID" --namespace "$NAMESPACE" --resource pod --name "$POD_NAME" --tail 100
+python3 scripts/huawei-cloud.py locate --region "$REGION" --cluster-id "$CLUSTER_ID" --project-id "$PROJECT_ID" --namespace "$NAMESPACE" --name "$APP_NAME"
+python3 scripts/huawei-cloud.py prepare-scale --region "$REGION" --cluster-id "$CLUSTER_ID" --project-id "$PROJECT_ID" --namespace "$NAMESPACE" --resource deployment --name "$APP_NAME" --add-replicas 2
 ```
+
+For creation, `generate-manifest` returns a JSON manifest in its response; it does not write a file or create a Kubernetes resource. Review and complete the manifest, including resource requests and limits, before passing it as a single-resource local file to the existing `create` or `apply` flow. A generated Service uses the explicitly supplied `--selector-app` value for the `app` selector and uses the same service and target port; verify that these match the intended workload. The generator does not create Secrets, PVCs, public-facing Services, or Ingresses.
 
 For confirmed changes, select the corresponding task reference below. Its raw commands illustrate Kubernetes semantics only; execute supported actions through the Python entry point, never directly. Review the exact manifest and namespace before applying. Check rollout and resource status afterwards; an accepted API request does not prove workload readiness or traffic flow.
 

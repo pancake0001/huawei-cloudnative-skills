@@ -12,19 +12,19 @@ CCE cluster lifecycle management operations, including creation, deletion, hiber
 | `cluster_id`             | Cluster ID                             | Yes (except for creation)                                                        |
 | `cluster_name`           | Cluster name                           | Required for creation                                                            |
 | `cluster_version`        | K8s version                            | Optional — **omit for latest**; specify only when a specific version is required |
-| `flavor_id`              | Cluster specification                  | Required for creation                                                            |
+| `flavor_id`              | Cluster specification, distinct from the node `flavor` | Required to obtain a creation confirmation token |
 | `vpc_id`                 | VPC ID                                 | Required for creation                                                            |
 | `subnet_id`              | Subnet ID                              | Required for creation                                                            |
 | `cluster_type`           | Cluster type                           | Optional for creation                                                            |
 | `container_network_type` | Container network type                 | Optional — default `eni` (Turbo)                                                 |
-| `eip_id`                 | EIP ID                                 | Required for binding/unbinding                                                   |
+| `eip_id`                 | EIP ID                                 | Optional for binding; unbinding uses the cluster's current binding                |
 | `confirm`                | Confirm executing dangerous operations | Required for dangerous operations                                                |
 
 ## Operation Classification
 
 | Operation         | Risk Level        | Requires Confirmation |
 | ----------------- | ----------------- | --------------------- |
-| Create cluster    | 🟢 Low            | No                    |
+| Create cluster    | 🟠 R1             | Yes, one-use token    |
 | Delete cluster    | 🔴 Extremely High | Yes                   |
 | Hibernate cluster | 🟠 High           | Yes                   |
 | Awaken cluster    | 🟠 High           | Yes                   |
@@ -33,7 +33,9 @@ CCE cluster lifecycle management operations, including creation, deletion, hiber
 
 ## Example
 
-### Create a Standard Cluster
+The create commands below produce a preview only. After explicit user confirmation, repeat the exact command with `confirmation_token=<token>` from the preview. The token is bound to the inputs and credentials, expires after five minutes, and can only be used once. `confirm=true` alone does not create the cluster.
+
+### Create a Cluster Using the Default Category
 
 ```bash
 python3 huawei-cloud.py huawei_create_cce_cluster \
@@ -48,14 +50,13 @@ python3 huawei-cloud.py huawei_create_cce_cluster \
 
 ### Create a Turbo Cluster
 
-Turbo clusters use ENI container networking, suitable for high-performance scenarios. `container_network_type=eni` is the default; the API will automatically
-set `spec.category` to `Turbo`.
+Turbo clusters use ENI container networking. Set `cluster_type=Turbo` explicitly or omit it to use the script's Turbo default. The script sets `spec.category` to `Turbo`.
 
 ```bash
 python3 huawei-cloud.py huawei_create_cce_cluster \
   region=cn-north-4 \
   cluster_name=dev-turbo-cluster \
-  cluster_type=VirtualMachine \
+  cluster_type=Turbo \
   container_network_type=eni \
   flavor_id=cce.s1.small \
   vpc_id=xxx \

@@ -1,5 +1,6 @@
 """hcloud KooCLI execution core for CCE cluster management skill."""
 
+import hashlib
 import json
 import os
 import re
@@ -81,13 +82,19 @@ def resolve_credentials(
     Set fetch_project_id=False for operations that don't need project_id
     (e.g., kubectl-cce node operations) to avoid unnecessary credential exposure.
     """
-    access_key = ak or _INJECTED_AK or os.environ.get("HW_ACCESS_KEY") or os.environ.get("HUAWEI_AK") or os.environ.get("HUAWEICLOUD_SDK_AK")
-    secret_key = sk or _INJECTED_SK or os.environ.get("HW_SECRET_KEY") or os.environ.get("HUAWEI_SK") or os.environ.get("HUAWEICLOUD_SDK_SK")
-    token = _INJECTED_TOKEN or os.environ.get("HW_SECURITY_TOKEN")
-    proj_id = project_id or os.environ.get("HW_PROJECT_ID") or os.environ.get("HUAWEI_PROJECT_ID") or os.environ.get("HUAWEICLOUD_SDK_PROJECT_ID")
+    explicit = bool(ak or sk or _INJECTED_AK or _INJECTED_SK or _INJECTED_TOKEN)
+    if ak or sk:
+        access_key, secret_key, token = ak, sk, None
+    elif explicit:
+        access_key, secret_key, token = _INJECTED_AK, _INJECTED_SK, _INJECTED_TOKEN
+    else:
+        access_key = os.environ.get("HW_ACCESS_KEY") or os.environ.get("HUAWEI_AK") or os.environ.get("HUAWEICLOUD_SDK_AK")
+        secret_key = os.environ.get("HW_SECRET_KEY") or os.environ.get("HUAWEI_SK") or os.environ.get("HUAWEICLOUD_SDK_SK")
+        token = os.environ.get("HW_SECURITY_TOKEN")
+    proj_id = project_id or (None if explicit else (os.environ.get("HW_PROJECT_ID") or os.environ.get("HUAWEI_PROJECT_ID") or os.environ.get("HUAWEICLOUD_SDK_PROJECT_ID")))
     injected = (_INJECTED_AK is not None) and not ak
 
-    if fetch_project_id and not proj_id and region:
+    if fetch_project_id and not proj_id and region and access_key and secret_key:
         proj_id = _fetch_project_id(region, access_key, secret_key, token)
 
     return CredentialCtx(
@@ -102,8 +109,10 @@ def resolve_credentials(
 
 def _fetch_project_id(region: str, ak: Optional[str], sk: Optional[str], token: Optional[str]) -> Optional[str]:
     """Fetch project_id via hcloud IAM KeystoneListProjects, cache in process memory."""
-    if region in _PROJECT_ID_CACHE:
-        return _PROJECT_ID_CACHE[region]
+    identity = hashlib.sha256(json.dumps([ak, sk, token], separators=(",", ":")).encode()).hexdigest()
+    cache_key = (region, identity)
+    if cache_key in _PROJECT_ID_CACHE:
+        return _PROJECT_ID_CACHE[cache_key]
 
     args = [
         "hcloud", "IAM", "KeystoneListProjects",
@@ -111,13 +120,13 @@ def _fetch_project_id(region: str, ak: Optional[str], sk: Optional[str], token: 
         "--cli-output=json",
         f"--cli-query=projects[?name=='{region}'].id",
     ]
-    # Only pass AK/SK as CLI args if hcloud config doesn't have credentials
-    if not _hcloud_config_has_credentials():
-        if not ak or not sk:
-            return None
+    # Resolve the project using the same credentials as the requested operation.
+    if ak and sk:
         args.extend([f"--cli-access-key={ak}", f"--cli-secret-key={sk}"])
         if token:
             args.append(f"--cli-security-token={token}")
+    else:
+        return None
 
     try:
         r = subprocess.run(args, capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
@@ -136,7 +145,7 @@ def _fetch_project_id(region: str, ak: Optional[str], sk: Optional[str], token: 
             else:
                 ids = []
             if ids and len(ids) > 0:
-                _PROJECT_ID_CACHE[region] = ids[0]
+                _PROJECT_ID_CACHE[cache_key] = ids[0]
                 return ids[0]
     except Exception:
         pass
@@ -263,6 +272,7 @@ def run(
     service: str,
     operation: str,
     params: Dict[str, Any],
+    timeout: float = 120,
 ) -> Dict[str, Any]:
     """Execute hcloud command and return normalized result."""
     args = ["hcloud", service, operation, f"--cli-region={region}", "--cli-output=json"]
@@ -277,7 +287,7 @@ def run(
         args.append(f"--{key}={value}")
 
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
         return _normalize_hcloud_result(args, r, ctx, service, operation)
     except subprocess.TimeoutExpired:
         return {"success": False, "error": f"hcloud {service} {operation} timed out"}

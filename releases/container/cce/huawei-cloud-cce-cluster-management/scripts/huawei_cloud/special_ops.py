@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 from typing import Any, Dict, Optional
 
 from .hcloud_runner import resolve_credentials, run, run_with_body, kubectl_cce
@@ -101,6 +102,38 @@ def create_cce_cluster(params: Dict[str, str]) -> Dict[str, Any]:
         }
     except Exception as e:
         return {"success": False, "error": str(e), "error_type": type(e).__name__}
+
+
+def get_cce_cluster_status(params: Dict[str, str]) -> Dict[str, Any]:
+    """Read or boundedly wait for the cloud cluster lifecycle state."""
+    try:
+        wait = int(params.get("wait_seconds", 0))
+        interval = int(params.get("poll_interval_seconds", 15))
+        if not 0 <= wait <= 900 or not 1 <= interval <= 60:
+            raise ValueError("wait_seconds must be 0-900 and poll_interval_seconds must be 1-60")
+    except (TypeError, ValueError) as exc:
+        return {"success": False, "error": str(exc)}
+    ctx = resolve_credentials(params.get("ak"), params.get("sk"), params.get("project_id"), params["region"])
+    if not ctx.ak or not ctx.sk:
+        return {"success": False, "error": "Credentials not provided."}
+    deadline = time.monotonic() + wait
+    while True:
+        timeout = min(30, max(1, deadline - time.monotonic())) if wait else 30
+        result = run(ctx, params["region"], "CCE", "ShowCluster", {"cluster_id": params["cluster_id"]}, timeout=timeout)
+        if not result.get("success"):
+            return {"success": False, "status": "unknown", "cluster_id": params["cluster_id"], "error": result.get("error", "Cluster status query failed")}
+        data = result.get("data") or {}
+        state = data.get("status") if isinstance(data, dict) else None
+        phase = state.get("phase") if isinstance(state, dict) else None
+        if not phase:
+            return {"success": False, "status": "unknown", "cluster_id": params["cluster_id"], "error": "Cluster response does not include status.phase"}
+        status = "ready" if phase == "Available" else "failed" if phase in ("Unavailable", "Error", "Failed") else "in_progress"
+        output = {"success": status != "failed", "status": status, "cluster_id": params["cluster_id"], "phase": phase}
+        if status == "failed":
+            output["conditions"] = state.get("conditions", [])
+        if status != "in_progress" or wait == 0 or time.monotonic() >= deadline:
+            return output
+        time.sleep(min(interval, max(0, deadline - time.monotonic())))
 
 
 def bind_cce_cluster_eip(params: Dict[str, str]) -> Dict[str, Any]:
@@ -485,7 +518,12 @@ def resize_node_pool(params: Dict[str, str]) -> Dict[str, Any]:
     region = params["region"]
     cluster_id = params["cluster_id"]
     nodepool_id = params["nodepool_id"]  # could be name or UID
-    node_count = int(params["node_count"])
+    try:
+        node_count = int(params["node_count"])
+        if node_count < 0:
+            raise ValueError("node_count must be a non-negative integer")
+    except (TypeError, ValueError):
+        return {"success": False, "error": "node_count must be a non-negative integer"}
     confirm = params.get("confirm", "").lower() == "true"
 
     ctx = resolve_credentials(params.get("ak"), params.get("sk"), params.get("project_id"), region)
@@ -502,15 +540,27 @@ def resize_node_pool(params: Dict[str, str]) -> Dict[str, Any]:
     if not list_result["success"]:
         return list_result
 
-    uid = None
-    for np in list_result["data"].get("items", []):
-        np_id = np.get("metadata", {}).get("uid", "")
-        np_name = np.get("metadata", {}).get("name", "")
-        if nodepool_id in (np_id, np_name):
-            uid = np_id
-            break
-    if not uid:
-        uid = nodepool_id  # fallback: assume it's already a UID
+    items = list_result["data"].get("items")
+    if not isinstance(items, list):
+        return {"success": False, "error": "CCE ListNodePools returned an unexpected response"}
+    matches = [pool for pool in items if nodepool_id in ((pool.get("metadata") or {}).get("uid"), (pool.get("metadata") or {}).get("name"))]
+    if len(matches) != 1 or not (matches[0].get("metadata") or {}).get("uid"):
+        return {"success": False, "error": "nodepool_id must match exactly one node pool in the target cluster"}
+    pool = matches[0]
+    uid = pool["metadata"]["uid"]
+    if params.get("expected_node_count") is not None:
+        try:
+            expected = int(params["expected_node_count"])
+            status = pool.get("status") or {}
+            current = status.get("currentNode", status.get("currentNodeCount", status.get("current_node_count")))
+            if expected < 0 or isinstance(current, bool) or not isinstance(current, int) or current < 0:
+                raise ValueError("Cannot verify the current node count; re-run the preview")
+            if current != expected:
+                raise ValueError("Node count changed since preview; obtain a new preview and confirmation")
+            if any(status.get(key) not in (None, 0) for key in ("creatingNode", "deletingNode")):
+                raise ValueError("Node pool is changing; obtain a new preview after it stabilizes")
+        except (TypeError, ValueError) as exc:
+            return {"success": False, "error": str(exc)}
 
     result = run(ctx, region, "CCE", "ScaleNodePool", {
         "cluster_id": cluster_id, "nodepool_id": uid,
@@ -548,15 +598,13 @@ def delete_node_pool(params: Dict[str, str]) -> Dict[str, Any]:
     if not list_result["success"]:
         return list_result
 
-    uid = None
-    for np in list_result["data"].get("items", []):
-        np_id = np.get("metadata", {}).get("uid", "")
-        np_name = np.get("metadata", {}).get("name", "")
-        if nodepool_id in (np_id, np_name):
-            uid = np_id
-            break
-    if not uid:
-        uid = nodepool_id
+    items = list_result["data"].get("items")
+    if not isinstance(items, list):
+        return {"success": False, "error": "CCE ListNodePools returned an unexpected response"}
+    matches = [pool for pool in items if nodepool_id in ((pool.get("metadata") or {}).get("uid"), (pool.get("metadata") or {}).get("name"))]
+    if len(matches) != 1 or not (matches[0].get("metadata") or {}).get("uid"):
+        return {"success": False, "error": "nodepool_id must match exactly one node pool in the target cluster"}
+    uid = matches[0]["metadata"]["uid"]
 
     result = run(ctx, region, "CCE", "DeleteNodePool", {
         "cluster_id": cluster_id, "nodepool_id": uid,

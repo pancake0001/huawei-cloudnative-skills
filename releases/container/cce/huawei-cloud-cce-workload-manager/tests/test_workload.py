@@ -215,6 +215,111 @@ def test_user_error_does_not_fallback_to_other_cluster():
     execute.assert_not_called()
 
 
+def response(body, code=0, stderr=''):
+    return subprocess.CompletedProcess([], code, json.dumps(body), stderr)
+
+
+def test_locate_returns_all_exact_matches_without_selecting():
+    found = {'metadata': {'name': 'app'}, 'spec': {'replicas': 2}, 'status': {'readyReplicas': 1}}
+    missing = response({}, 1, 'Error from server (NotFound): not found')
+    with patch.object(workload, 'execute', side_effect=[response(found), response(found), missing]):
+        result = workload.main(['locate'] + COMMON + ['--name', 'app'])
+    assert result['success'] and result['selection_required']
+    assert [item['resource'] for item in result['matches']] == ['deployment', 'statefulset']
+
+
+def test_locate_fails_closed_on_permission_error():
+    with patch.object(workload, 'execute', return_value=response({}, 1, 'Forbidden')):
+        result = workload.main(['locate'] + COMMON + ['--name', 'app'])
+    assert not result['success'] and 'Forbidden' in result['error']
+
+
+def test_prepare_scale_calculates_delta_and_warns_about_hpa():
+    target = {'spec': {'replicas': 3}}
+    hpas = {'items': [{'metadata': {'name': 'app-hpa'}, 'spec': {'scaleTargetRef': {'kind': 'Deployment', 'name': 'app'}, 'minReplicas': 1, 'maxReplicas': 8}}]}
+    with patch.object(workload, 'execute', side_effect=[response(target), response(hpas)]):
+        result = workload.main(['prepare-scale'] + COMMON + ['--resource', 'deployment', '--name', 'app', '--add-replicas', '2'])
+    assert result['success'] and result['current_replicas'] == 3 and result['desired_replicas'] == 5
+    assert result['hpas'][0]['name'] == 'app-hpa' and 'HPA' in result['warning']
+
+
+def test_prepare_scale_hpa_failure_and_invalid_delta_stop():
+    args = ['prepare-scale'] + COMMON + ['--resource', 'deployment', '--name', 'app']
+    with patch.object(workload, 'execute', side_effect=[response({'spec': {'replicas': 1}}), response({}, 1, 'Forbidden')]):
+        assert not workload.main(args + ['--add-replicas', '1'])['success']
+    with patch.object(workload, 'execute', return_value=response({'spec': {'replicas': 1}})):
+        assert not workload.main(args + ['--remove-replicas', '2'])['success']
+    assert not workload.main(args + ['--replicas', '2', '--add-replicas', '1'])['success']
+
+
+def test_scale_expected_replicas_is_confirmation_bound():
+    args = ['scale'] + COMMON + ['--resource', 'deployment', '--name', 'app', '--replicas', '5', '--expected-replicas', '3']
+    token = workload.main(args)['confirmation_token']
+    changed = workload.main(args[:-1] + ['4', '--confirm-token', token])
+    assert not changed['success'] and 'does not match' in changed['error']
+    with patch.object(workload, 'execute', return_value=subprocess.CompletedProcess([], 0, 'scaled', '')) as execute:
+        assert workload.main(args + ['--confirm-token', token])['success']
+    assert '--current-replicas=3' in execute.call_args.args[0]
+
+
+@pytest.mark.parametrize('resource,extra', [('deployment', ['--image', 'nginx:1.25']), ('service', ['--port', '80', '--selector-app', 'app']), ('cronjob', ['--image', 'busybox:1.36', '--schedule', '0 * * * *'])])
+def test_generate_manifest_is_read_only(resource, extra):
+    with patch.object(workload, 'execute') as execute:
+        result = workload.main(['generate-manifest'] + COMMON + ['--resource', resource, '--name', 'app'] + extra)
+    assert result['success'] and result['manifest']['kind'] == workload.RESOURCES[resource]
+    if resource == 'cronjob':
+        assert result['manifest']['spec']['suspend'] is True
+    if resource == 'service':
+        assert result['manifest']['spec']['type'] == 'ClusterIP'
+    execute.assert_not_called()
+
+
+def test_read_retry_is_bounded_and_mutations_are_not_retried():
+    throttled = subprocess.CompletedProcess([], 1, '', 'Error from server (TooManyRequests): 429')
+    ok = response({'metadata': {'name': 'app'}})
+    with patch.object(workload.time, 'sleep'), patch.object(workload, 'execute', side_effect=[throttled, ok]) as execute:
+        assert workload.main(['get'] + COMMON + ['--resource', 'deployment', '--name', 'app'])['success']
+        assert execute.call_count == 2
+    args = ['delete'] + COMMON + ['--resource', 'deployment', '--name', 'app']
+    token = workload.main(args)['confirmation_token']
+    with patch.object(workload, 'execute', return_value=throttled) as execute:
+        assert not workload.main(args + ['--confirm-token', token])['success']
+        assert execute.call_count == 1
+
+
+def test_inspect_image_change_and_secret_delete_are_read_only():
+    body = {'metadata': {'uid': 'u', 'resourceVersion': '1'}, 'spec': {'template': {'spec': {'containers': [{'name': 'web', 'image': 'old'}]}}}, 'status': {'readyReplicas': 2}}
+    with patch.object(workload, 'execute', return_value=response(body)):
+        result = workload.main(['inspect-change'] + COMMON + ['--resource', 'deployment', '--name', 'app', '--change-action', 'set-image', '--container', 'web', '--image', 'new'])
+    assert result['success'] and result['details']['current_image'] == 'old' and result['details']['desired_image'] == 'new'
+    secret = {'metadata': {'uid': 'u'}, 'data': {'key': 'private-value'}}
+    with patch.object(workload, 'execute', return_value=response(secret)):
+        result = workload.main(['inspect-change'] + COMMON + ['--resource', 'secret', '--name', 's', '--change-action', 'delete'])
+    assert result['success'] and 'private-value' not in json.dumps(result)
+
+
+def test_read_retry_stops_after_three_attempts():
+    throttled = subprocess.CompletedProcess([], 1, '', 'Error from server (TooManyRequests): 429')
+    with patch.object(workload.time, 'sleep'), patch.object(workload, 'execute', return_value=throttled) as execute:
+        result = workload.main(['get'] + COMMON + ['--resource', 'pod', '--name', 'app'])
+    assert not result['success'] and result['error_type'] == 'rate_limited'
+    assert execute.call_count == 3
+
+
+def test_rollout_inspection_returns_revisions_without_change_cause():
+    obj = response({'metadata': {'uid': 'u'}})
+    history = subprocess.CompletedProcess([], 0, 'REVISION  CHANGE-CAUSE\n1         token=private-value\n2         <none>\n', '')
+    with patch.object(workload, 'execute', side_effect=[obj, history]):
+        result = workload.main(['inspect-change'] + COMMON + ['--resource', 'deployment', '--name', 'app', '--change-action', 'rollout-undo'])
+    assert result['success'] and result['details']['revisions'] == [1, 2]
+    assert 'private-value' not in json.dumps(result)
+
+
+def test_service_manifest_requires_explicit_selector():
+    result = workload.main(['generate-manifest'] + COMMON + ['--resource', 'service', '--name', 'service', '--port', '80'])
+    assert not result['success'] and 'selector-app' in result['error']
+
+
 def test_name_resolution_is_unique_and_verified():
     args = type('Args', (), {'cluster_id': 'test-cluster', 'project_id': 'project', 'region': 'cn-north-4'})()
     items = {'items': [{'metadata': {'name': 'test-cluster', 'uid': CLUSTER}}]}

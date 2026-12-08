@@ -28,7 +28,7 @@ credential handling, and command usage. Follow its [plugin usage](references/kub
 
 > **This skill strictly enforces a two-step confirmation mechanism for all dangerous operations to prevent accidental service disruption or data loss.**
 
-All dangerous operations require `confirm=true` parameter to execute. Otherwise, they return a preview and confirmation prompt.
+Destructive and disruptive operations listed below require `confirm=true`. Cluster creation instead requires the one-use `confirmation_token` from its preview; `confirm=true` alone never creates a cluster.
 
 #### Operations Requiring Confirmation
 
@@ -218,6 +218,22 @@ Ensure the IAM user has the minimum required permissions:
 
 ## Parameter Confirmation
 
+For the required and optional parameters of every public tool, defaults, JSON formats, and runnable examples, read [Tool Parameters](references/tool-parameters.md) before invoking a tool. In particular, create-nodepool uses `initial_node_count`, while resize-nodepool requires `node_count` as the desired total, not the number to add or remove.
+
+### Guided Preparation
+
+Use the read-only preparation tools before creating a cluster or node pool or resizing a node pool. They do not perform the operation. Ask the user for missing choices; never select a VPC, subnet, specification, zone, or node pool automatically. `ready=true` means only that the preflight has the inputs it checks; compatibility, quota, pricing, and operation success are not guaranteed.
+
+| Tool | Required inputs | Purpose |
+| --- | --- | --- |
+| `huawei_prepare_cce_cluster` | `region` | Show missing inputs and VPC, subnet or cluster specification candidates; verify a supplied VPC and subnet relationship. |
+| `huawei_prepare_cce_nodepool` | `region`, `cluster_id` | Read the cluster, suggest its host subnet, and show missing parameters and zone or ECS specification candidates. |
+| `huawei_prepare_cce_nodepool_resize` | `region`, `cluster_id` | List node pools if no target is supplied; otherwise compute the desired total from `node_count`, `add_count`, or `remove_count`. |
+
+For resizing, show the exact cluster, node pool, current count, requested change, desired total, and possible cost or workload disruption. Obtain explicit user confirmation. Re-run the preflight immediately before execution and stop for renewed confirmation if the count or target changes; the preview is not an atomic lock. Pass the resulting `nodepool_id`, desired total as `node_count`, and preview's current count as `expected_node_count` to `huawei_resize_cce_nodepool` with `confirm=true`. The tool rechecks the count, but the subsequent scale API call is not an atomic compare-and-swap. For cluster creation, call the existing creation tool once for its token-bound preview and repeat the same inputs with `confirmation_token` only after explicit user confirmation. Never expose credentials or passwords in previews.
+
+The creation preview distinguishes `parameters_complete` from individual `checks`: an API-listed flavor or observed subnet IP count is not a guarantee of category compatibility or capacity. Show unchecked price, Kubernetes-version and remaining quota details to the user. Display the effective Pod ENI subnet, including fallback to the node subnet when applicable; this tool does not request an EIP. It checks for an existing exact cluster name both before issuing and consuming a token, but this is not an atomic uniqueness lock. On timeout or an uncertain result, inspect the cluster and its job before retrying.
+
 ### Input Parameter Validation
 Required parameters must be provided before execution. A required `cluster_id`, or an optional `cluster_id` supplied by the user, must pass the following validation before any cluster-targeted request. Query tools may query the region globally only when their optional `cluster_id` is omitted:
 1. Check whether `cluster_id` is a standard UUID:
@@ -247,20 +263,26 @@ If a required `cluster_id` is missing, or any supplied `cluster_id` is invalid, 
 | `cluster_version`        | ❌       | API latest | Kubernetes version, auto-select latest if omitted                     |
 | `vpc_id`                 | ✅       | —          | VPC ID                                                                |
 | `subnet_id`              | ✅       | —          | Subnet ID                                                             |
-| `flavor_id`              | ✅       | —          | Node flavor, e.g. `c7.large.2`                                        |
+| `flavor_id`              | ✅ for confirmation | Not specified | Cluster specification, e.g. `cce.s1.small`; not the ECS node flavor |
 | `confirm`                | ❌       | `false`    | Danger confirmation flag, required `true` for delete/hibernate/resize |
+
+Cluster `flavor_id` and node `flavor` are different parameters. Select a supported cluster specification before creation; the guarded entry point will not issue a confirmation token without it. Node and node-pool creation use `flavor` for the ECS instance specification, such as `c7.large.2`.
 
 ### Node Pool Parameters
 
 | Parameter          | Required | Default | Description                                     |
 | ------------------ | -------- | ------- | ----------------------------------------------- |
 | `nodepool_name`    | ✅       | —       | Node pool name, recommended `<env>-<role>-pool` |
-| `node_count`       | ❌       | `2`     | Initial node count, ≥2 recommended for HA       |
+| `initial_node_count` | ❌     | `1`     | Initial node count when creating a node pool    |
+| `node_count`       | Operation-specific | — | Desired total node count when resizing a node pool |
 | `min_node_count`   | ❌       | —       | Auto-scaling minimum                            |
 | `max_node_count`   | ❌       | —       | Auto-scaling maximum                            |
 | `ssh_key`          | ❌       | —       | SSH key pair name, takes priority over password |
-| `root_volume_size` | ❌       | `40`    | Root disk size (GB)                             |
-| `data_volume_size` | ❌       | `100`   | Data disk size (GB)                             |
+| `flavor`           | ✅       | —       | ECS node specification, e.g. `c7.large.2`       |
+| `availability_zone` | ✅      | —       | Node availability zone                          |
+| `root_volume_size` | ✅       | —       | Root disk size (GB)                             |
+| `root_volume_type` | ✅       | —       | Root disk type                                  |
+| `data_volumes`     | ❌       | —       | JSON array of data disk `size` and `type` objects; may be required by CCE |
 
 ### Other Parameters
 
@@ -284,7 +306,8 @@ If a required `cluster_id` is missing, or any supplied `cluster_id` is invalid, 
 
 | Tool                            | Function                                         | Risk Level  | Requires Confirmation |
 | ------------------------------- | ------------------------------------------------ | ----------- | --------------------- |
-| `huawei_create_cce_cluster`     | Create CCE cluster                               | 🟢 Low      | No                    |
+| `huawei_create_cce_cluster`     | Create CCE cluster                               | 🟠 R1       | **Yes, one-use token** |
+| `huawei_get_cce_cluster_status` | Read or wait for cluster status                  | 🟢 R3       | No                    |
 | `huawei_delete_cce_cluster`     | Delete CCE cluster                               | 🔴 Critical | **Yes**               |
 | `huawei_hibernate_cce_cluster`  | Hibernate cluster                                | 🟠 High     | **Yes**               |
 | `huawei_awake_cce_cluster`      | Awake cluster                                    | 🟠 High     | No                    |
@@ -305,12 +328,12 @@ If a required `cluster_id` is missing, or any supplied `cluster_id` is invalid, 
 
 ### Node Pool Management
 
-| Tool                         | Function         | Risk Level | Requires Confirmation |
-| ---------------------------- | ---------------- | ---------- | --------------------- |
-| `huawei_list_cce_nodepools`  | List node pools  | 🟢 Low     | No                    |
-| `huawei_create_cce_nodepool` | Create node pool | 🟢 Low     | No                    |
-| `huawei_delete_cce_nodepool` | Delete node pool | 🟠 High    | **Yes**               |
-| `huawei_resize_cce_nodepool` | Resize node pool | 🟡 Medium  | **Yes**               |
+| Tool | Required parameters | Risk Level | Requires Confirmation |
+| --- | --- | --- | --- |
+| `huawei_list_cce_nodepools` | `region`, `cluster_id` | 🟢 Low | No |
+| `huawei_create_cce_nodepool` | `region`, `cluster_id`, `nodepool_name`, `flavor`, `availability_zone`, `root_volume_size`, `root_volume_type` | 🟢 Low | No |
+| `huawei_delete_cce_nodepool` | `region`, `cluster_id`, `nodepool_id` | 🟠 High | **Yes** |
+| `huawei_resize_cce_nodepool` | `region`, `cluster_id`, `nodepool_id`, `node_count` (desired total) | 🟡 Medium | **Yes** |
 
 **Recommended defaults:**
 
