@@ -8,7 +8,7 @@ queues, and distributed storage systems.
 **DaemonSet**: Ensures a copy of a Pod runs on every node (or selected nodes). Ideal for node-level agents like logging collectors, monitoring agents, and
 network proxies.
 
-All commands use `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" -n <namespace>` pattern.
+All commands use `kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" -n <namespace>` pattern.
 
 ## StatefulSet Operations
 
@@ -26,7 +26,7 @@ All commands use `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --pr
 
 ```bash
 # Create StatefulSet from YAML manifest
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f statefulset.yaml -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" apply -f statefulset.yaml -n production
 ```
 
 Example `statefulset.yaml`:
@@ -76,26 +76,26 @@ spec:
 
 ```bash
 # List all StatefulSets
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get statefulsets -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get statefulsets -n production
 
 # List with wide output
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get statefulsets -o wide -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get statefulsets -o wide -n production
 
 # Describe a specific StatefulSet
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" describe statefulset mysql -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" describe statefulset mysql -n production
 
 # Check individual Pod status (ordered naming)
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get pods -l app=mysql -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get pods -l app=mysql -n production
 ```
 
 ### OP-STS-3: Scale StatefulSet
 
 ```bash
 # Scale StatefulSet replicas
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" scale statefulset mysql --replicas=5 -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" scale statefulset mysql --replicas=5 -n production
 
 # Verify scaling (new pods are created in order: mysql-3, mysql-4)
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get pods -l app=mysql -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get pods -l app=mysql -n production
 ```
 
 **Note**: Scaling down deletes Pods in reverse order (highest index first). PersistentVolumeClaims are NOT automatically deleted when scaling down.
@@ -104,19 +104,19 @@ kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT
 
 ```bash
 # Update container image (triggers rolling update)
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" set image statefulset/mysql mysql=mysql:8.1 -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" set image statefulset/mysql mysql=mysql:8.1 -n production
 
 # Monitor rollout progress
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get statefulset mysql -o json -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get statefulset mysql -o json -n production
 
 # View rollout history
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" rollout history statefulset/mysql -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" rollout history statefulset/mysql -n production
 
 # Rollback to previous revision
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" rollout undo statefulset/mysql -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" rollout undo statefulset/mysql -n production
 
 # Rollback to specific revision
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" rollout undo statefulset/mysql --to-revision=1 -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" rollout undo statefulset/mysql --to-revision=1 -n production
 ```
 
 **StatefulSet Rolling Update Strategy**:
@@ -129,13 +129,13 @@ kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT
 
 ```bash
 # Delete StatefulSet (keeps PVCs by default)
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" delete statefulset mysql -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" delete statefulset mysql -n production
 
 # Delete StatefulSet and Pods but keep PVCs
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" delete statefulset mysql --cascade=orphan -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" delete statefulset mysql --cascade=orphan -n production
 
 # Manually delete PVCs after StatefulSet deletion
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" delete pvc mysql-data-mysql-0 mysql-data-mysql-1 mysql-data-mysql-2 -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" delete pvc mysql-data-mysql-0 mysql-data-mysql-1 mysql-data-mysql-2 -n production
 ```
 
 **Important**: Deleting a StatefulSet does NOT automatically delete PersistentVolumeClaims. You must manually delete PVCs if you want to reclaim storage.
@@ -155,7 +155,7 @@ kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT
 
 ```bash
 # Create DaemonSet from YAML manifest
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f daemonset.yaml -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" apply -f daemonset.yaml -n production
 ```
 
 Example `daemonset.yaml`:
@@ -208,35 +208,35 @@ spec:
 
 ```bash
 # List all DaemonSets
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get daemonsets -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get daemonsets -n production
 
 # List with wide output
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get daemonsets -o wide -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get daemonsets -o wide -n production
 
 # Describe a specific DaemonSet
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" describe daemonset log-agent -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" describe daemonset log-agent -n production
 
 # Check DaemonSet Pod distribution across nodes
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get pods -l app=log-agent -o wide -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get pods -l app=log-agent -o wide -n production
 ```
 
 ### OP-DS-3: Rollout Update/Undo
 
 ```bash
 # Update container image (triggers rolling update)
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" set image daemonset/log-agent log-agent=fluentd:v1.17 -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" set image daemonset/log-agent log-agent=fluentd:v1.17 -n production
 
 # Monitor rollout progress
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get daemonset log-agent -o json -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get daemonset log-agent -o json -n production
 
 # View rollout history
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" rollout history daemonset/log-agent -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" rollout history daemonset/log-agent -n production
 
 # Rollback to previous revision
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" rollout undo daemonset/log-agent -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" rollout undo daemonset/log-agent -n production
 
 # Rollback to specific revision
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" rollout undo daemonset/log-agent --to-revision=1 -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" rollout undo daemonset/log-agent --to-revision=1 -n production
 ```
 
 **DaemonSet Rolling Update Strategy**:
@@ -249,7 +249,7 @@ kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT
 
 ```bash
 # Delete DaemonSet
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" delete daemonset log-agent -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" delete daemonset log-agent -n production
 ```
 
 **Note**: Deleting a DaemonSet removes all Pods it created on every node.
@@ -260,43 +260,43 @@ kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT
 
 ```bash
 # Create headless Service first (required for StatefulSet)
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f headless-service.yaml -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" apply -f headless-service.yaml -n production
 
 # Create StatefulSet
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f mysql-statefulset.yaml -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" apply -f mysql-statefulset.yaml -n production
 
 # Verify stable Pod names
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get pods -l app=mysql -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get pods -l app=mysql -n production
 
 # Connect to a specific Pod instance
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" exec -it mysql-0 -- mysql -u root -p -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" exec -it mysql-0 -- mysql -u root -p -n production
 ```
 
 ### DaemonSet for Logging Agent
 
 ```bash
 # Create DaemonSet for node-level logging
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f fluentd-daemonset.yaml -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" apply -f fluentd-daemonset.yaml -n production
 
 # Verify Pods are running on all nodes
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get pods -l app=log-agent -o wide -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get pods -l app=log-agent -o wide -n production
 
 # Check logs from a specific node's agent
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" logs log-agent-node-abc -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" logs log-agent-node-abc -n production
 ```
 
 ### Partition-Based Canary Update (StatefulSet)
 
 ```bash
 # Set partition to canary a subset of Pods
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" patch statefulset mysql -p '{"spec":{"updateStrategy":{"rollingUpdate":{"partition":2}}}}' -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" patch statefulset mysql -p '{"spec":{"updateStrategy":{"rollingUpdate":{"partition":2}}}}' -n production
 
 # Update image (only Pods with ordinal >= 2 will be updated)
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" set image statefulset/mysql mysql=mysql:8.1 -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" set image statefulset/mysql mysql=mysql:8.1 -n production
 
 # Verify canary Pods are healthy
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get pods mysql-2 mysql-3 -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get pods mysql-2 mysql-3 -n production
 
 # Remove partition to update all Pods
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" patch statefulset mysql -p '{"spec":{"updateStrategy":{"rollingUpdate":{"partition":0}}}}' -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" patch statefulset mysql -p '{"spec":{"updateStrategy":{"rollingUpdate":{"partition":0}}}}' -n production
 ```

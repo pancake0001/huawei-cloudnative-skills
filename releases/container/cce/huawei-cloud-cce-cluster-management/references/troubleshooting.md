@@ -42,7 +42,7 @@ hcloud tags every failure with a bracketed category in stderr. The skill surface
 
 ```bash
 # Verify region is correct (hcloud connectivity test)
-hcloud CCE ListClusters --cli-region=cn-north-4
+hcloud CCE ListClusters --cli-region="<region>"
 
 # Check other regions
 hcloud CCE ListClusters --cli-region=cn-east-3
@@ -71,7 +71,7 @@ hcloud CCE ListClusters --cli-region=cn-east-3
 
 ```bash
 # First query cluster status
-hcloud CCE ListClusters --cli-region=cn-north-4
+hcloud CCE ListClusters --cli-region="<region>"
 # Confirm status is Available before operating
 ```
 
@@ -87,7 +87,7 @@ hcloud CCE ListClusters --cli-region=cn-north-4
 ```bash
 # Add confirm parameter
 python3 huawei-cloud.py huawei_resize_cce_nodepool \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_id=xxx \
   nodepool_id=xxx \
   node_count=5 \

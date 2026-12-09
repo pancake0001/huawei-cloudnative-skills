@@ -9,6 +9,8 @@ metadata:
 
 ## Overview
 
+The Python entry accepts `--domain_id <account-id>` (also `--domain-id` or `--domian_id`) and forwards it as `--cli-domain-id` to hcloud. The optional `--x_user_auth_token` is accepted and ignored; it is not used for authentication or sent to child processes.
+
 Manage Deployments, StatefulSets, DaemonSets, Jobs, CronJobs, HPA, Services, Ingresses, ConfigMaps, Secrets, PVCs and namespaces in a single CCE cluster.
 Use the bundled Python entry point for Kubernetes resource operations; it invokes `kubectl cce`. Do not acquire or use kubeconfig, invoke a Kubernetes API directly, or assume UCS federation support. UCS federation operations are outside this skill's scope.
 
@@ -17,7 +19,7 @@ Use the bundled Python entry point for Kubernetes resource operations; it invoke
 - `kubectl`, the `kubectl-cce` plugin, `hcloud` when project or cluster lookup is needed, and suitable Huawei Cloud IAM and Kubernetes RBAC permissions.
 - Use `huawei-cloud-kubectl-cce-installer` for installation and plugin usage. See [kubectl-cce.md](references/kubectl-cce.md).
 - Obtain region and cluster ID from the user or conversation. Project ID can be provided or resolved using `hcloud IAM KeystoneListProjects` for the region. Never guess or select an ambiguous project.
-- Provide permanent AK/SK or temporary AK/SK plus security token using the CLI flags or `HW_ACCESS_KEY`, `HW_SECRET_KEY` and `HW_SECURITY_TOKEN`. An hcloud profile alone is not supported. Never print credentials, tokens, Secret values or generated certificates. CLI credentials may be visible in process listings.
+- Provide permanent AK/SK or temporary AK/SK plus security token using `--ak`, `--sk`, and optional `--security_token`, or the equivalent `--cli-access-key`, `--cli-secret-key`, and `--cli-security-token`. If not supplied, use `HW_ACCESS_KEY`, `HW_SECRET_KEY`, and optional `HW_SECURITY_TOKEN`. Explicit credentials take priority; incomplete credentials or conflicting aliases fail. An hcloud profile alone is not supported. Never print credentials, tokens, Secret values or generated certificates. CLI credentials may be visible in process listings.
 
 ## Parameter Validation
 
@@ -36,7 +38,7 @@ The entry point disables upstream TLS certificate verification for `kubectl cce`
 
 ## Core Commands
 
-Use `python3 scripts/huawei-cloud.py <action>` with `--region`, `--cluster-id`, `--namespace`, `--resource` and, when applicable, `--name`. `--project-id` is optional and otherwise resolved through IAM. Explicit `--cli-access-key`, `--cli-secret-key` and optional `--cli-security-token` override environment credentials; CLI credentials can be visible to local processes. PyYAML is required by the entry point.
+Use `python3 scripts/huawei-cloud.py <action>` with `--region`, `--cluster-id`, `--namespace`, `--resource` and, when applicable, `--name`. `--project-id` is optional and otherwise resolved through IAM. Explicit `--ak`, `--sk` and optional `--security_token` (or the equivalent `--cli-*` flags) override environment credentials; CLI credentials can be visible to local processes. PyYAML is required by the entry point.
 
 | Actions | Risk | Requirements |
 | --- | --- | --- |
@@ -55,20 +57,20 @@ For a relative scaling request, use `prepare-scale` first and show current and t
 
 Failed read-only kubectl and hcloud commands reporting HTTP 429 / `TooManyRequests` retry at most three attempts with bounded backoff. Mutations are never automatically retried; if a write times out, inspect the resource before deciding the next step. Result `status=accepted` means a write request succeeded, not that the workload is ready; `wait-ready` returns `ready`, while timeout errors return `unknown`. Failures include a best-effort `error_type` and the diagnostic.
 
-Set `CLUSTER_ID`, `REGION`, `PROJECT_ID` and `NAMESPACE` from validated inputs, not guessed defaults:
+Replace the quoted placeholders with validated values from the user or conversation before running these examples. `--region`, `--cluster-id`, and `--namespace` are required; `--project-id` is optional for the Python entry point and can be passed explicitly when known. These business parameters do not require shell environment variables:
 
 ```bash
-python3 scripts/huawei-cloud.py list --region "$REGION" --cluster-id "$CLUSTER_ID" --project-id "$PROJECT_ID" --namespace "$NAMESPACE" --resource deployment
-python3 scripts/huawei-cloud.py logs --region "$REGION" --cluster-id "$CLUSTER_ID" --project-id "$PROJECT_ID" --namespace "$NAMESPACE" --resource pod --name "$POD_NAME" --tail 100
-python3 scripts/huawei-cloud.py locate --region "$REGION" --cluster-id "$CLUSTER_ID" --project-id "$PROJECT_ID" --namespace "$NAMESPACE" --name "$APP_NAME"
-python3 scripts/huawei-cloud.py prepare-scale --region "$REGION" --cluster-id "$CLUSTER_ID" --project-id "$PROJECT_ID" --namespace "$NAMESPACE" --resource deployment --name "$APP_NAME" --add-replicas 2
+python3 scripts/huawei-cloud.py list --region "<region>" --cluster-id "<cluster-id>" --namespace "<namespace>" --resource deployment
+python3 scripts/huawei-cloud.py logs --region "<region>" --cluster-id "<cluster-id>" --namespace "<namespace>" --resource pod --name "<pod-name>" --tail 100
+python3 scripts/huawei-cloud.py locate --region "<region>" --cluster-id "<cluster-id>" --namespace "<namespace>" --name "<app-name>"
+python3 scripts/huawei-cloud.py prepare-scale --region "<region>" --cluster-id "<cluster-id>" --namespace "<namespace>" --resource deployment --name "<app-name>" --add-replicas 2
 ```
 
 For creation, `generate-manifest` returns a JSON manifest in its response; it does not write a file or create a Kubernetes resource. Review and complete the manifest, including resource requests and limits, before passing it as a single-resource local file to the existing `create` or `apply` flow. A generated Service uses the explicitly supplied `--selector-app` value for the `app` selector and uses the same service and target port; verify that these match the intended workload. The generator does not create Secrets, PVCs, public-facing Services, or Ingresses.
 
 For confirmed changes, select the corresponding task reference below. Its raw commands illustrate Kubernetes semantics only; execute supported actions through the Python entry point, never directly. Review the exact manifest and namespace before applying. Check rollout and resource status afterwards; an accepted API request does not prove workload readiness or traffic flow.
 
-If create or apply fails specifically because the client cannot retrieve OpenAPI for validation, report the failure and review the manifest. After user confirmation, start a new preview with `--allow-unvalidated`; this passes `--validate=false`, disables client-side schema validation, and requires a new confirmation token. Rely on server-side admission and verify the resulting resource. Do not use this workaround for other errors.
+Create and apply pass `--validate=false` by default because the plugin cannot retrieve OpenAPI. Client-side schema validation is disabled; review the manifest before confirmation, rely on server-side admission, and verify the resulting resource. `--allow-unvalidated` remains accepted for compatibility.
 
 Do not use watch-based commands or flags, including `rollout status`, `--watch`, `-w`, `--follow` and `logs -f`. Use `wait-ready` for bounded polling of Deployment, StatefulSet and DaemonSet status. Report failure conditions, request errors or deadline expiry explicitly; do not infer success from a submitted change or treat missing status fields as success. For logs use bounded `--tail` reads rather than a persistent stream.
 

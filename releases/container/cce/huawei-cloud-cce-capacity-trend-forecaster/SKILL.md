@@ -25,6 +25,8 @@ tags: [cce, capacity, forecast, trend]
 
 ## Overview
 
+The Python entry accepts `--domain_id <account-id>` (also `--domain-id` or `--domian_id`) for platform compatibility. Current cloud calls use SDKs, so this parameter is not forwarded as an hcloud flag. The optional `--x_user_auth_token` is accepted and ignored; it is not used for authentication or sent to child processes.
+
 This skill analyzes CCE capacity trends over a user-selected period (1 hour to 1 month), forecasts resource bottlenecks, simulates elasticity policies,
 generates curve charts and reports, and compares recurring history records. The core principle is to treat capacity as a time-series problem: rising trends with
 high p95 signal risk, low utilization with conservative simulation signals cost optimization opportunity.

@@ -29,6 +29,12 @@ class CredentialCtx:
 _INJECTED_AK: Optional[str] = None
 _INJECTED_SK: Optional[str] = None
 _INJECTED_TOKEN: Optional[str] = None
+_DOMAIN_ID: Optional[str] = None
+
+
+def set_domain_id(domain_id: Optional[str]) -> None:
+    global _DOMAIN_ID
+    _DOMAIN_ID = domain_id
 
 
 def set_injected_credentials(ak: Optional[str], sk: Optional[str],
@@ -40,35 +46,11 @@ def set_injected_credentials(ak: Optional[str], sk: Optional[str],
 
 _PROJECT_ID_CACHE = {}
 _STANDARD_UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", re.IGNORECASE)
-
-# Cached check for hcloud CLI config credentials
-_HCLOUD_CONFIG_CHECKED = False
-_HCLOUD_HAS_CONFIG = False
+_AUTH_ENV_KEYS = {"HW_ACCESS_KEY", "HW_SECRET_KEY", "HW_SECURITY_TOKEN", "HW_PROJECT_ID", "HUAWEI_AK", "HUAWEI_SK", "HUAWEI_SECURITY_TOKEN", "HUAWEI_PROJECT_ID", "HUAWEI_IAM_TOKEN", "HUAWEI_CLOUD_AK", "HUAWEI_CLOUD_SK", "HUAWEI_CLOUD_SECURITY_TOKEN", "HUAWEI_CLOUD_PROJECT_ID", "HUAWEICLOUD_SDK_AK", "HUAWEICLOUD_SDK_SK", "HUAWEICLOUD_SDK_PROJECT_ID", "HUAWEICLOUD_SECURITY_TOKEN", "HUAWEICLOUD_PROJECT_ID", "CCE_PROJECT_ID", "OS_PROJECT_ID"}
 
 
-def _hcloud_config_has_credentials() -> bool:
-    """Check if hcloud CLI has credentials in its config file.
-
-    If hcloud config has AK/SK, skip passing --cli-access-key/--cli-secret-key
-    as CLI arguments to avoid exposure in ps aux.
-    """
-    global _HCLOUD_CONFIG_CHECKED, _HCLOUD_HAS_CONFIG
-    if _HCLOUD_CONFIG_CHECKED:
-        return _HCLOUD_HAS_CONFIG
-    _HCLOUD_CONFIG_CHECKED = True
-    try:
-        r = subprocess.run(
-            ["hcloud", "configure", "show"],
-            capture_output=True, text=True, timeout=5, encoding="utf-8", errors="replace"
-        )
-        if r.returncode == 0:
-            config = json.loads(r.stdout)
-            ak = config.get("accessKeyId", "")
-            _HCLOUD_HAS_CONFIG = bool(ak) and ak.strip() != ""
-    except Exception:
-        pass
-    return _HCLOUD_HAS_CONFIG
-
+def _without_auth_environment():
+    return {key: value for key, value in os.environ.items() if key not in _AUTH_ENV_KEYS}
 
 def resolve_credentials(
     ak: Optional[str] = None,
@@ -82,17 +64,22 @@ def resolve_credentials(
     Set fetch_project_id=False for operations that don't need project_id
     (e.g., kubectl-cce node operations) to avoid unnecessary credential exposure.
     """
-    explicit = bool(ak or sk or _INJECTED_AK or _INJECTED_SK or _INJECTED_TOKEN)
-    if ak or sk:
-        access_key, secret_key, token = ak, sk, None
+    explicit = any(value is not None for value in (ak, sk, _INJECTED_AK, _INJECTED_SK, _INJECTED_TOKEN))
+    if ak is not None or sk is not None:
+        access_key, secret_key = ak, sk
+        token = _INJECTED_TOKEN if _INJECTED_AK is None and _INJECTED_SK is None else None
     elif explicit:
         access_key, secret_key, token = _INJECTED_AK, _INJECTED_SK, _INJECTED_TOKEN
     else:
-        access_key = os.environ.get("HW_ACCESS_KEY") or os.environ.get("HUAWEI_AK") or os.environ.get("HUAWEICLOUD_SDK_AK")
-        secret_key = os.environ.get("HW_SECRET_KEY") or os.environ.get("HUAWEI_SK") or os.environ.get("HUAWEICLOUD_SDK_SK")
+        access_key = secret_key = None
+        for ak_name, sk_name in (("HW_ACCESS_KEY", "HW_SECRET_KEY"), ("HUAWEI_AK", "HUAWEI_SK"), ("HUAWEICLOUD_SDK_AK", "HUAWEICLOUD_SDK_SK")):
+            candidate_ak, candidate_sk = os.environ.get(ak_name), os.environ.get(sk_name)
+            if candidate_ak or candidate_sk:
+                access_key, secret_key = candidate_ak, candidate_sk
+                break
         token = os.environ.get("HW_SECURITY_TOKEN")
     proj_id = project_id or (None if explicit else (os.environ.get("HW_PROJECT_ID") or os.environ.get("HUAWEI_PROJECT_ID") or os.environ.get("HUAWEICLOUD_SDK_PROJECT_ID")))
-    injected = (_INJECTED_AK is not None) and not ak
+    injected = (_INJECTED_AK is not None) and ak is None and sk is None
 
     if fetch_project_id and not proj_id and region and access_key and secret_key:
         proj_id = _fetch_project_id(region, access_key, secret_key, token)
@@ -103,14 +90,14 @@ def resolve_credentials(
         security_token=token,
         project_id=proj_id,
         injected=injected,
-        prefer_cli_credentials=bool(ak or sk or _INJECTED_AK or _INJECTED_SK),
+        prefer_cli_credentials=explicit,
     )
 
 
 def _fetch_project_id(region: str, ak: Optional[str], sk: Optional[str], token: Optional[str]) -> Optional[str]:
     """Fetch project_id via hcloud IAM KeystoneListProjects, cache in process memory."""
     identity = hashlib.sha256(json.dumps([ak, sk, token], separators=(",", ":")).encode()).hexdigest()
-    cache_key = (region, identity)
+    cache_key = (region, identity, _DOMAIN_ID)
     if cache_key in _PROJECT_ID_CACHE:
         return _PROJECT_ID_CACHE[cache_key]
 
@@ -120,16 +107,18 @@ def _fetch_project_id(region: str, ak: Optional[str], sk: Optional[str], token: 
         "--cli-output=json",
         f"--cli-query=projects[?name=='{region}'].id",
     ]
+    if _DOMAIN_ID:
+        args.append(f'--cli-domain-id={_DOMAIN_ID}')
     # Resolve the project using the same credentials as the requested operation.
     if ak and sk:
-        args.extend([f"--cli-access-key={ak}", f"--cli-secret-key={sk}"])
+        args.extend(["--cli-mode=AKSK", f"--cli-access-key={ak}", f"--cli-secret-key={sk}"])
         if token:
             args.append(f"--cli-security-token={token}")
     else:
         return None
 
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace")
+        r = subprocess.run(args, capture_output=True, text=True, timeout=30, encoding="utf-8", errors="replace", env=_without_auth_environment())
         if r.returncode == 0:
             stdout = r.stdout.strip()
             json_start = stdout.find('[')
@@ -155,11 +144,13 @@ def _fetch_project_id(region: str, ak: Optional[str], sk: Optional[str], token: 
 def _build_auth_args(ctx: CredentialCtx) -> list:
     """Build hcloud CLI auth arguments.
 
-    Explicit or sandbox-injected credentials override a local hcloud profile.
+    Forward the resolved credentials so a local profile cannot select another identity.
     """
     args = []
-    if ctx.prefer_cli_credentials or not _hcloud_config_has_credentials():
-        args.extend([f"--cli-access-key={ctx.ak}", f"--cli-secret-key={ctx.sk}"])
+    if _DOMAIN_ID:
+        args.append(f'--cli-domain-id={_DOMAIN_ID}')
+    if ctx.ak and ctx.sk:
+        args.extend(["--cli-mode=AKSK", f"--cli-access-key={ctx.ak}", f"--cli-secret-key={ctx.sk}"])
         if ctx.security_token:
             args.append(f"--cli-security-token={ctx.security_token}")
     if ctx.project_id:
@@ -287,7 +278,7 @@ def run(
         args.append(f"--{key}={value}")
 
     try:
-        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
+        r = subprocess.run(args, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace", env=_without_auth_environment())
         return _normalize_hcloud_result(args, r, ctx, service, operation)
     except subprocess.TimeoutExpired:
         return {"success": False, "error": f"hcloud {service} {operation} timed out"}
@@ -356,7 +347,7 @@ def run_with_body(
         args.extend(_build_auth_args(ctx))
         args.append(f"--cli-jsonInput={tmp_path}")
 
-        r = subprocess.run(args, capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
+        r = subprocess.run(args, capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace", env=_without_auth_environment())
         return _normalize_hcloud_result(args, r, ctx, service, operation)
     except Exception as e:
         return {"success": False, "error": str(e), "error_type": type(e).__name__}
@@ -378,8 +369,8 @@ def kubectl_cce(ctx: CredentialCtx, region: str, cluster_id: str,
     Uses the kubectl-cce plugin which connects through the CCE API Gateway.
     No cluster EIP or manual kubeconfig required.
 
-    Credentials are passed via environment variables (HW_ACCESS_KEY, HW_SECRET_KEY,
-    HW_SECURITY_TOKEN, HW_PROJECT_ID) which the plugin reads automatically.
+    Explicit credentials are forwarded as flags; otherwise the resolved credentials
+    are passed in the child environment.
     """
     if not ctx.project_id:
         return {"success": False, "error": "unable to resolve project_id for kubectl cce through IAM"}
@@ -390,25 +381,27 @@ def kubectl_cce(ctx: CredentialCtx, region: str, cluster_id: str,
         f"--region={region}",
     ]
     cmd.append(f"--project-id={ctx.project_id}")
-    if ctx.injected:
+    explicit = ctx.injected or ctx.prefer_cli_credentials
+    if explicit:
         cmd.append(f"--cli-access-key={ctx.ak}")
         cmd.append(f"--cli-secret-key={ctx.sk}")
         if ctx.security_token:
             cmd.append(f"--cli-security-token={ctx.security_token}")
     cmd.extend(args)
 
-    env = dict(os.environ)
-    if not ctx.injected:
-        # env-var mode: pass credentials via environment (no flags in child argv)
-        if not env.get("HW_ACCESS_KEY") and ctx.ak:
+    # Remove inherited auth aliases, including IAM tokens, before selecting one identity.
+    env = _without_auth_environment()
+    if explicit:
+        env.pop("CCE_ENDPOINT", None)
+    else:
+        if ctx.ak:
             env["HW_ACCESS_KEY"] = ctx.ak
-        if not env.get("HW_SECRET_KEY") and ctx.sk:
+        if ctx.sk:
             env["HW_SECRET_KEY"] = ctx.sk
-        if ctx.security_token and not env.get("HW_SECURITY_TOKEN"):
+        if ctx.security_token:
             env["HW_SECURITY_TOKEN"] = ctx.security_token
-        if ctx.project_id and not env.get("HW_PROJECT_ID"):
+        if ctx.project_id:
             env["HW_PROJECT_ID"] = ctx.project_id
-    # when injected, credentials are forwarded as --cli-* flags above only
 
     try:
         r = subprocess.run(
@@ -416,7 +409,8 @@ def kubectl_cce(ctx: CredentialCtx, region: str, cluster_id: str,
             encoding="utf-8", errors="replace", env=env,
         )
         if r.returncode == 0:
-            stdout = r.stdout.strip()
+            raw_stdout = r.stdout.strip()
+            stdout = _redact_hcloud_output(raw_stdout, ctx, limit=max(1, len(raw_stdout)))
             # Try to parse JSON output (for -o json commands)
             if stdout.startswith("{") or stdout.startswith("["):
                 try:
@@ -426,7 +420,7 @@ def kubectl_cce(ctx: CredentialCtx, region: str, cluster_id: str,
                     pass
             return {"success": True, "stdout": stdout}
         else:
-            err = r.stderr.strip() or r.stdout.strip()
+            err = _redact_hcloud_output(r.stderr.strip() or r.stdout.strip(), ctx)
             return {"success": False, "error": err, "returncode": r.returncode}
     except subprocess.TimeoutExpired:
         return {"success": False, "error": f"kubectl cce command timed out ({timeout}s)"}

@@ -101,7 +101,7 @@ Nodes in Turbo (ENI network) clusters must use flavors that support ENI (such as
 ```bash
 # Option A: ssh_key
 python3 huawei-cloud.py huawei_create_cce_node \
-    region=cn-north-4 \
+    region="<region>" \
     cluster_id=xxx \
     flavor=c7.large.2 \
     availability_zone=cn-north-4a \
@@ -114,7 +114,7 @@ python3 huawei-cloud.py huawei_create_cce_node \
 # Option B: password env var
 export CCE_NODE_PASSWORD="your_password"
 python3 huawei-cloud.py huawei_create_cce_node \
-    region=cn-north-4 \
+    region="<region>" \
     cluster_id=xxx \
     flavor=c7.large.2 \
     availability_zone=cn-north-4a \
@@ -138,17 +138,17 @@ DaemonSet pods and emptyDir data are evicted automatically; PDB-governed workloa
 ```bash
 # 1. Mark node as unschedulable (kubectl cordon)
 python3 huawei-cloud.py huawei_cce_node_cordon \
-  region=cn-north-4 cluster_id=xxx node_name=<node-name> confirm=true
+  region="<region>" cluster_id=xxx node_name=<node-name> confirm=true
 
 # 2. Cordon + evict all pods respecting PDB (kubectl drain)
 python3 huawei-cloud.py huawei_cce_node_drain \
-  region=cn-north-4 cluster_id=xxx node_name=<node-name> confirm=true
+  region="<region>" cluster_id=xxx node_name=<node-name> confirm=true
 
 # 3. Perform maintenance operations...
 
 # 4. Restore node scheduling (kubectl uncordon)
 python3 huawei-cloud.py huawei_cce_node_uncordon \
-  region=cn-north-4 cluster_id=xxx node_name=<node-name> confirm=true
+  region="<region>" cluster_id=xxx node_name=<node-name> confirm=true
 ```
 
 > Note: `drain` already cordons the node, so steps 1 and 2 are alternatives depending on whether you want to evict pods. To preview the pods that would be

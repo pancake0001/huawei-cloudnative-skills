@@ -12,6 +12,8 @@ version: 2.0.0
 
 ## Overview
 
+The Python entry accepts `--domain_id <account-id>` (also `--domain-id` or `--domian_id`) and forwards it as `--cli-domain-id` to hcloud. The optional `--x_user_auth_token` is accepted and ignored; it is not used for authentication or sent to child processes.
+
 Manage CCE (Cloud Container Engine) cluster lifecycle, including cluster creation/deletion/hibernation/awakening, node pool management, node scheduling control,
 and addon management.
 
@@ -52,7 +54,7 @@ Destructive and disruptive operations listed below require `confirm=true`. Clust
 ```bash
 # Example: Preview cluster deletion
 python3 huawei-cloud.py huawei_delete_cce_cluster \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_id=xxx
 ```
 
@@ -63,7 +65,7 @@ Returns: operation preview, risk warning, confirmation example
 ```bash
 # Example: Confirm and execute deletion
 python3 huawei-cloud.py huawei_delete_cce_cluster \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_id=xxx \
   confirm=true
 ```
@@ -77,32 +79,26 @@ python3 huawei-cloud.py huawei_delete_cce_cluster \
 3. **Only project ID memory cache** - Non-sensitive project ID cached in process memory
 4. **No credential leakage** - Never includes AK/SK in logs, responses, or errors
 5. **Temporary file cleanup** - Temporary kubeconfig files are deleted immediately after use
-6. **Credential mode aware** - In env-var mode, AK/SK are passed to child hcloud/kubectl-cce via environment (no `--cli-*` in child argv). In sandbox injection
-   mode (v0.2.1+), the runtime injects `--cli-access-key`/`--cli-secret-key`/`--cli-security-token` at the `python3 huawei-cloud.py` entry; the skill forwards
-   them as flags to child kubectl-cce (the sandbox does not nest-inject children). Credential **visibility is informational, never a gate** — the LLM must not
-   abort just because it cannot see env vars (in sandbox they live in the runtime environment, not the LLM's).
+6. **Credential mode aware** - Explicit CLI credentials take priority over environment credentials. The resolved AK/SK and optional STS token are forwarded to hcloud as CLI flags; kubectl-cce receives explicit credentials as CLI flags, or resolved environment credentials through its sanitized child environment. CLI flags may be visible to other local processes. Never abort solely because the assistant cannot see runtime-injected credentials.
 
 Credentials are resolved from parameters or environment variables (process-level, never written to disk):
 
 - **Permanent credentials**: `HW_ACCESS_KEY` + `HW_SECRET_KEY`
 - **Temporary credentials** (recommended for CI/CD / IAM temporary access keys): `HW_ACCESS_KEY` + `HW_SECRET_KEY` + `HW_SECURITY_TOKEN`
-- `HW_PROJECT_ID` is optional — auto-fetched via `hcloud IAM KeystoneListProjects` when not provided (only for hcloud API calls; kubectl-cce node operations do
-  not need it)
+- `HW_PROJECT_ID` is optional; when it is not used, the skill attempts to resolve the project through `hcloud IAM KeystoneListProjects`. Every kubectl-cce call requires the resolved project ID.
 - Per-call `ak` / `sk` parameters override the environment variables for that single call
 
 > **Do not pre-check-and-abort on missing env vars.** In sandbox mode the LLM and the runtime are different environments; the LLM cannot see runtime-injected
 > credentials, so an env-var pre-check would falsely abort. Only pre-flight non-sensitive items (plugin installed, `cluster-id`/`region` known). On auth
 > failure, localize per [troubleshooting.md](references/troubleshooting.md) (dual-path: env-var vs runtime-injection).
 
-**Security hardening tip**: In ordinary multi-user environments, set `HW_ACCESS_KEY`/`HW_SECRET_KEY` in the parent process environment so child processes
-inherit them and the skill need not pass `--cli-*` flags (avoiding `ps aux` exposure). In sandbox mode, the runtime injects `--cli-*` flags at the entry; the
-skill forwards them to children — this is acceptable only because the sandbox controls process visibility.
+**Security note:** hcloud receives the resolved credentials as CLI flags even when their source is the environment, so local process visibility can expose them. Use a trusted execution environment, avoid logging command lines, and prefer temporary credentials where appropriate.
 
 ```bash
 # Permanent
 export HW_ACCESS_KEY="your-access-key-id"
 export HW_SECRET_KEY="your-secret-access-key"
-export HW_REGION_NAME="cn-north-4"
+export HW_REGION_NAME="<region>"
 
 # Temporary (add security token)
 export HW_SECURITY_TOKEN="your-security-token"
@@ -163,13 +159,10 @@ The raw password is never sent to the CCE API directly; the skill applies SHA-51
 
 ### Environment Variables
 
-The skill resolves credentials with priority **explicit params > sandbox-injected `--cli-*` flags > environment variables**, then forwards them to child
-hcloud/kubectl-cce:
+The skill resolves credentials from explicit input before environment variables. Use `--ak` / `--sk` and optional `--security_token`, or the equivalent `--cli-access-key` / `--cli-secret-key` / `--cli-security-token`; both `--flag value` and `--flag=value` work. Conflicting aliases or incomplete explicit credentials fail rather than filling missing values from the environment. `region` and `project_id` inputs take precedence over their respective environment fallbacks.
 
-- **Env-var mode** (ordinary environments): if `HW_ACCESS_KEY`/`HW_SECRET_KEY` are in `os.environ`, the skill passes them to child processes via environment (no
-  `--cli-*` flags in child argv).
-- **Injection mode** (sandbox, v0.2.1+): the runtime injects `--cli-access-key`/`--cli-secret-key`/`--cli-security-token` at the `python3 huawei-cloud.py`
-  entry; the skill forwards them as `--cli-*` flags to child kubectl-cce. The sandbox does not nest-inject children.
+- hcloud receives the resolved credentials via CLI flags and an AK/SK authentication mode; inherited credential environment aliases are removed from its child environment.
+- kubectl-cce receives explicit credentials via CLI flags; in environment mode it receives the resolved credentials in a cleaned child environment. Explicit credentials are not supplemented with a stale environment token.
 
 > **🔒 Do not pre-check-and-abort.** The LLM-side environment may legitimately lack credentials in sandbox mode (they are injected at the execution entry). Only
 > the execution-time resolver needs them; if no source has credentials, `dispatcher.py` returns a clear "Credentials not provided" error for dual-path
@@ -179,7 +172,7 @@ hcloud/kubectl-cce:
 # Env-var mode (ordinary environments): set at session level
 export HW_ACCESS_KEY="your-access-key-id"
 export HW_SECRET_KEY="your-secret-access-key"
-export HW_REGION_NAME="cn-north-4"
+export HW_REGION_NAME="<region>"
 # Optional, for temporary credentials:
 export HW_SECURITY_TOKEN="your-security-token"
 # Optional, for node login when ssh_key is not used:
@@ -434,7 +427,7 @@ See [verification-method.md](references/verification-method.md) for detailed ver
 1. `hcloud version` (should be 7.2+)
 2. `kubectl version --client`
 3. Verify `HW_ACCESS_KEY` / `HW_SECRET_KEY` env vars are set (add `HW_SECURITY_TOKEN` for temporary credentials)
-4. `hcloud CCE ListClusters --cli-region=cn-north-4` (connectivity test)
+4. `hcloud CCE ListClusters --cli-region="<region>"` (connectivity test)
 5. Test dangerous operation preview (call without `confirm=true`)
 
 ## Best Practices

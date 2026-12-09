@@ -9,11 +9,11 @@ pod count within configured min/max bounds.
 
 | Operation      | Command                                                                                                        |
 | -------------- | -------------------------------------------------------------------------------------------------------------- |
-| Create         | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" autoscale deployment <name> --min=2 --max=10 --cpu=80% -n <namespace>` |
-| Get            | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get hpa -n <namespace>`                                                |
-| Describe       | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" describe hpa <name> -n <namespace>`                                    |
-| Update min/max | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" patch hpa <name> --type merge --patch-file=patch.json -n <namespace>`  |
-| Delete         | `kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" delete hpa <name> -n <namespace>`                                      |
+| Create         | `kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" autoscale deployment <name> --min=2 --max=10 --cpu=80% -n <namespace>` |
+| Get            | `kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get hpa -n <namespace>`                                                |
+| Describe       | `kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" describe hpa <name> -n <namespace>`                                    |
+| Update min/max | `kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" patch hpa <name> --type merge --patch-file=patch.json -n <namespace>`  |
+| Delete         | `kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" delete hpa <name> -n <namespace>`                                      |
 
 ## Common Scenarios
 
@@ -22,8 +22,8 @@ pod count within configured min/max bounds.
 > **Note**: `--cpu-percent` is deprecated in newer kubectl versions. Use `--cpu` with percentage format instead (e.g., `--cpu=80%`).
 
 ```bash
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" autoscale deployment api-server --min=2 --max=10 --cpu=80% -n production
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get hpa -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" autoscale deployment api-server --min=2 --max=10 --cpu=80% -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get hpa -n production
 ```
 
 ### Adjust thresholds
@@ -40,15 +40,15 @@ echo '{"spec":{"maxReplicas":20,"minReplicas":3}}' > patch.json
 Apply patch:
 
 ```bash
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" patch hpa api-server --type merge --patch-file=patch.json -n production
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" describe hpa api-server -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" patch hpa api-server --type merge --patch-file=patch.json -n production
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" describe hpa api-server -n production
 ```
 
 ### Monitor scaling events
 
 ```bash
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get hpa -n <namespace> -o json
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" get events -n <namespace> --field-selector reason=SuccessfulRescale
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get hpa -n <namespace> -o json
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" get events -n <namespace> --field-selector reason=SuccessfulRescale
 ```
 
 ### HPA from YAML with custom metrics
@@ -81,5 +81,5 @@ spec:
 ```
 
 ```bash
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" apply -f hpa.yaml -n <namespace>
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" apply -f hpa.yaml -n <namespace>
 ```

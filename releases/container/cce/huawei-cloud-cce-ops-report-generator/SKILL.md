@@ -19,6 +19,8 @@ tags: [cce, ops-report, report, dashboard]
 
 ## Overview
 
+The Python entry accepts `--domain_id <account-id>` (also `--domain-id` or `--domian_id`) for platform compatibility. Current cloud calls use SDKs, so this parameter is not forwarded as an hcloud flag. The optional `--x_user_auth_token` is accepted and ignored; it is not used for authentication or sent to child processes.
+
 This skill generates consolidated operations reports for Huawei Cloud CCE clusters. It aggregates outputs from daily inspection, capacity trend forecasting,
 availability risk scanning, cost optimization analysis, and optional on-call context into structured reports (weekly, monthly, SLA, capacity, stability).
 Default behavior is read-only analysis and report generation.

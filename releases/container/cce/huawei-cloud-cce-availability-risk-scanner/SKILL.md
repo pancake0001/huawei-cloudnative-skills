@@ -15,6 +15,8 @@ tags: [cce, availability, risk-scanner, inspection]
 
 ## Overview
 
+The Python entry accepts `--domain_id <account-id>` (also `--domain-id` or `--domian_id`) for platform compatibility. Current cloud calls use SDKs, so this parameter is not forwarded as an hcloud flag. The optional `--x_user_auth_token` is accepted and ignored; it is not used for authentication or sent to child processes.
+
 This skill scans Huawei Cloud CCE clusters for availability risks. It performs read-only checks, produces risk-rated reports, and generates remediation plans
 with YAML suggestions. It does NOT directly modify workloads, PDBs, affinity rules, probes, node pools, or cluster configuration.
 

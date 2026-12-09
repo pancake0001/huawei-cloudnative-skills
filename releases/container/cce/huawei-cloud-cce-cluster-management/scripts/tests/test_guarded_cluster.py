@@ -131,7 +131,7 @@ def test_explicit_credentials_do_not_inherit_environment_or_profile(monkeypatch)
 
 def test_project_lookup_passes_explicit_credentials_even_with_profile():
     hcloud_runner._PROJECT_ID_CACHE.clear()
-    with patch.object(hcloud_runner, "_hcloud_config_has_credentials", return_value=True), patch.object(hcloud_runner.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '["project"]', '')) as run:
+    with patch.object(hcloud_runner.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, '["project"]', '')) as run:
         assert hcloud_runner._fetch_project_id("r", "ak", "sk", "token") == "project"
     assert "--cli-access-key=ak" in run.call_args.args[0]
     assert "--cli-security-token=token" in run.call_args.args[0]
@@ -172,3 +172,21 @@ def test_nodepool_delete_rejects_ambiguous_names():
         result = special_ops.delete_node_pool(params)
     assert not result["success"] and "exactly one" in result["error"]
     assert run.call_count == 1
+
+
+def test_region_input_takes_priority_over_environment(monkeypatch):
+    monkeypatch.setenv('HW_REGION_NAME', 'environment-region')
+    with patch.object(dispatcher, '_handle_simple', return_value={'success': True}) as handler:
+        dispatcher.dispatch_action('huawei_list_vpc', {'region': 'input-region'})
+    assert handler.call_args.args[0]['region'] == 'input-region'
+
+
+def test_region_environment_fallback_only_when_input_is_absent(monkeypatch):
+    monkeypatch.setenv('HW_REGION_NAME', 'environment-region')
+    with patch.object(dispatcher, '_handle_simple', return_value={'success': True}) as handler:
+        assert dispatcher.dispatch_action('huawei_list_vpc', {})['success']
+    assert handler.call_args.args[0]['region'] == 'environment-region'
+    with patch.object(dispatcher, 'resolve_credentials') as credentials:
+        result = dispatcher.dispatch_action('huawei_list_cce_nodes', {'region': '', 'cluster_id': 'invalid'})
+    assert not result['success'] and 'region' in result['error']
+    credentials.assert_not_called()

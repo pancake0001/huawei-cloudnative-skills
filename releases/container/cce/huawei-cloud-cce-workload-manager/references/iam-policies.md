@@ -5,7 +5,7 @@ The caller needs Huawei Cloud IAM permissions for CCE cluster discovery and API 
 Check Kubernetes authorization without exposing Secret values:
 
 ```bash
-kubectl cce --cluster-id "$CLUSTER_ID" --region "$REGION" --project-id "$PROJECT_ID" auth can-i create deployments -n "$NAMESPACE"
+kubectl cce --cluster-id "<cluster-id>" --region "<region>" --project-id "<project-id>" auth can-i create deployments -n "<namespace>"
 ```
 
 On authorization failure, report the missing permission and ask the administrator to grant the least privilege required. Do not create RBAC bindings without explicit authorization.
