@@ -69,6 +69,8 @@ All upgrade execution previews require explicit user confirmation before any cha
 
 ## Command Format Standard
 
+When an account ID is explicitly supplied, include `--cli-domain-id=<account-id>` in each hcloud invocation. A platform-injected `x_user_auth_token` is ignored and must not be passed to hcloud or used as a credential. This skill has no Python entry point.
+
 CCE upgrade follows standard hcloud format:
 
 ```bash

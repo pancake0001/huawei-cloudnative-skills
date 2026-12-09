@@ -176,7 +176,7 @@ Cluster creation examples produce a preview. Only after explicit user confirmati
 
 ```bash
 python3 huawei-cloud.py huawei_create_cce_cluster \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_name=my-cluster \
   flavor_id=cce.s1.small \
   vpc_id=vpc-xxx \
@@ -189,7 +189,7 @@ python3 huawei-cloud.py huawei_create_cce_cluster \
 
 ```bash
 python3 huawei-cloud.py huawei_create_cce_cluster \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_name=dev-turbo-cluster \
   cluster_type=Turbo \
   container_network_type=eni \
@@ -205,7 +205,7 @@ python3 huawei-cloud.py huawei_create_cce_cluster \
 ```bash
 # Option A: ssh_key (preferred when available)
 python3 huawei-cloud.py huawei_create_cce_nodepool \
-    region=cn-north-4 \
+    region="<region>" \
     cluster_id=xxx \
     nodepool_name=dev-worker-pool \
     flavor=c7.large.2 \
@@ -219,7 +219,7 @@ python3 huawei-cloud.py huawei_create_cce_nodepool \
 # Option B: password via env var
 export CCE_NODE_PASSWORD="your_password"
 python3 huawei-cloud.py huawei_create_cce_nodepool \
-    region=cn-north-4 \
+    region="<region>" \
     cluster_id=xxx \
     nodepool_name=dev-worker-pool \
     flavor=c7.large.2 \

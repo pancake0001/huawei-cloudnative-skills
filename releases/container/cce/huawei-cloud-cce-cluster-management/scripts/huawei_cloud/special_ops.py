@@ -459,6 +459,8 @@ def create_node_pool(params: Dict[str, str]) -> Dict[str, Any]:
     ctx = resolve_credentials(params.get("ak"), params.get("sk"), params.get("project_id"), region)
     if not ctx.ak or not ctx.sk:
         return {"success": False, "error": "Credentials not provided."}
+    if not ctx.project_id:
+        return {"success": False, "error": "Unable to resolve project_id; provide the correct project_id explicitly"}
 
     login_config, was_auto = resolve_node_login(ssh_key, password)
 

@@ -4,10 +4,10 @@ This reference describes the actual `scripts/huawei-cloud.py` dispatcher. Use `p
 
 ## Common Parameters
 
-- `region`: required by every registered action, for example `region=<region>`. Obtain it from context or the user and pass it explicitly.
+- `region`: pass the region from the user or conversation as `region="<region>"`. If the parameter is absent, the dispatcher tries `HW_REGION_NAME`; an explicitly empty region is invalid and does not fall back.
 - `cluster_id`: required by cluster-scoped actions. Supply a verified UUID or an exact, unique cluster name; the dispatcher resolves and validates a supplied value before the action. Never broaden a failed scoped query.
-- `project_id`: optional; when omitted, credential resolution attempts to discover it. Pass the target project's ID explicitly when known.
-- Credentials: supply `--cli-access-key "$HW_ACCESS_KEY" --cli-secret-key "$HW_SECRET_KEY"` and, for temporary credentials, `--cli-security-token "$HW_SECURITY_TOKEN"`. CLI flags also accept `--flag=value`. Explicit credentials must be complete; avoid exposing them in process listings. Existing supported credential sources are described in the skill's authentication section.
+- `project_id`: optional; explicit input takes priority. Without explicit credentials, supported project environment variables are tried next; otherwise credential resolution attempts discovery. Pass the target project's ID explicitly when known.
+- Credentials: prefer explicit `--ak "<access-key>" --sk "<secret-key>"` and, for temporary credentials, `--security_token "<security-token>"`. These are aliases of `--cli-access-key`, `--cli-secret-key`, and `--cli-security-token`; flags also accept `--flag=value`. If omitted, supported environment credentials are used. Explicit credentials must be complete; conflicting aliases fail. Avoid exposing credentials in process listings.
 - `confirm=true`: required for the destructive or disruptive actions indicated below, except cluster creation, which uses a one-use `confirmation_token`. Review the exact target and impact with the user before executing.
 - A successful create, scale, delete, or lifecycle response may only mean the request was accepted. Query the resulting resource and wait for its actual state.
 
@@ -67,49 +67,49 @@ Cluster `flavor_id` is not an ECS instance flavor. Node and node-pool creation u
 
 ## Examples
 
-Set placeholders from validated user input. These examples do not select resources automatically.
+Replace quoted placeholders with validated input before running these examples; they are not shell environment variables. These examples do not select resources automatically. `project_id` can be omitted when automatic resolution is appropriate.
 
 ```bash
 # Read-only discovery: ask the user to choose from the returned VPCs and subnets.
-python3 scripts/huawei-cloud.py huawei_prepare_cce_cluster region="$REGION"
+python3 scripts/huawei-cloud.py huawei_prepare_cce_cluster region="<region>"
 
 # Preview a Turbo cluster. Review the returned plan and obtain user confirmation.
 python3 scripts/huawei-cloud.py huawei_create_cce_cluster \
-  region="$REGION" cluster_name="$CLUSTER_NAME" cluster_type=Turbo \
-  flavor_id="$CLUSTER_FLAVOR" vpc_id="$VPC_ID" subnet_id="$NODE_SUBNET_ID" \
-  eni_subnet_id="$POD_SUBNET_ID" project_id="$PROJECT_ID"
+  region="<region>" cluster_name="<cluster-name>" cluster_type=Turbo \
+  flavor_id="<cluster-flavor>" vpc_id="<vpc-id>" subnet_id="<node-subnet-id>" \
+  eni_subnet_id="<pod-subnet-id>" project_id="<project-id>"
 
 # After explicit confirmation, repeat the exact request with its one-use token.
 python3 scripts/huawei-cloud.py huawei_create_cce_cluster \
-  region="$REGION" cluster_name="$CLUSTER_NAME" cluster_type=Turbo \
-  flavor_id="$CLUSTER_FLAVOR" vpc_id="$VPC_ID" subnet_id="$NODE_SUBNET_ID" \
-  eni_subnet_id="$POD_SUBNET_ID" project_id="$PROJECT_ID" confirmation_token="$CONFIRMATION_TOKEN"
+  region="<region>" cluster_name="<cluster-name>" cluster_type=Turbo \
+  flavor_id="<cluster-flavor>" vpc_id="<vpc-id>" subnet_id="<node-subnet-id>" \
+  eni_subnet_id="<pod-subnet-id>" project_id="<project-id>" confirmation_token="<confirmation-token>"
 
 # Read-only node-pool preparation; add the user's chosen values to complete the preview.
 python3 scripts/huawei-cloud.py huawei_prepare_cce_nodepool \
-  region="$REGION" cluster_id="$CLUSTER_ID" project_id="$PROJECT_ID"
+  region="<region>" cluster_id="<cluster-id>" project_id="<project-id>"
 
 # Create an empty node pool. Use an existing SSH key pair when available.
 python3 scripts/huawei-cloud.py huawei_create_cce_nodepool \
-  region="$REGION" cluster_id="$CLUSTER_ID" project_id="$PROJECT_ID" \
-  nodepool_name="$NODEPOOL_NAME" flavor="$NODE_FLAVOR" availability_zone="$AZ" \
+  region="<region>" cluster_id="<cluster-id>" project_id="<project-id>" \
+  nodepool_name="<nodepool-name>" flavor="<node-flavor>" availability_zone="<availability-zone>" \
   root_volume_size=40 root_volume_type=SSD initial_node_count=0 \
-  'data_volumes=[{"size":100,"type":"SSD"}]' ssh_key="$SSH_KEY_NAME"
+  'data_volumes=[{"size":100,"type":"SSD"}]' ssh_key="<ssh-key-name>"
 
 # Increase by two nodes: preview, then execute the returned desired total after confirmation.
 python3 scripts/huawei-cloud.py huawei_prepare_cce_nodepool_resize \
-  region="$REGION" cluster_id="$CLUSTER_ID" nodepool_id="$NODEPOOL_ID" add_count=2
+  region="<region>" cluster_id="<cluster-id>" nodepool_id="<nodepool-id>" add_count=2
 # Use the node_count returned by the preview, not the add_count, below.
 python3 scripts/huawei-cloud.py huawei_resize_cce_nodepool \
-  region="$REGION" cluster_id="$CLUSTER_ID" nodepool_id="$NODEPOOL_ID" node_count="$DESIRED_TOTAL" expected_node_count="$CURRENT_COUNT"
+  region="<region>" cluster_id="<cluster-id>" nodepool_id="<nodepool-id>" node_count="<desired-total>" expected_node_count="<current-count>"
 python3 scripts/huawei-cloud.py huawei_resize_cce_nodepool \
-  region="$REGION" cluster_id="$CLUSTER_ID" nodepool_id="$NODEPOOL_ID" node_count="$DESIRED_TOTAL" expected_node_count="$CURRENT_COUNT" confirm=true
+  region="<region>" cluster_id="<cluster-id>" nodepool_id="<nodepool-id>" node_count="<desired-total>" expected_node_count="<current-count>" confirm=true
 
 # Create one node directly; node_count is the number to create in this operation.
 python3 scripts/huawei-cloud.py huawei_create_cce_node \
-  region="$REGION" cluster_id="$CLUSTER_ID" flavor="$NODE_FLAVOR" \
-  availability_zone="$AZ" root_volume_size=40 root_volume_type=SSD node_count=1 \
-  'data_volumes=[{"size":100,"type":"SSD"}]' ssh_key="$SSH_KEY_NAME"
+  region="<region>" cluster_id="<cluster-id>" flavor="<node-flavor>" \
+  availability_zone="<availability-zone>" root_volume_size=40 root_volume_type=SSD node_count=1 \
+  'data_volumes=[{"size":100,"type":"SSD"}]' ssh_key="<ssh-key-name>"
 ```
 
 Add `project_id` and the explicit credential flags to each command when needed. Creating clusters, nodes, EIPs, or cloud disks may incur charges.

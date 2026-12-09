@@ -92,7 +92,7 @@ Node pools in Turbo (ENI network) clusters must use ENI-compatible flavors. Inco
 
 ```bash
 python3 huawei-cloud.py huawei_create_cce_nodepool \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_id=xxx \
   nodepool_name=dev-worker-pool \
   flavor=s6.large.2 \
@@ -108,7 +108,7 @@ python3 huawei-cloud.py huawei_create_cce_nodepool \
 ```bash
 # Option A: ssh_key (preferred)
 python3 huawei-cloud.py huawei_create_cce_nodepool \
-    region=cn-north-4 \
+    region="<region>" \
     cluster_id=xxx \
     nodepool_name=dev-worker-pool \
     flavor=c7.large.2 \
@@ -122,7 +122,7 @@ python3 huawei-cloud.py huawei_create_cce_nodepool \
 # Option B: password env var
 export CCE_NODE_PASSWORD="your_password"
 python3 huawei-cloud.py huawei_create_cce_nodepool \
-    region=cn-north-4 \
+    region="<region>" \
     cluster_id=xxx \
     nodepool_name=dev-worker-pool \
     flavor=c7.large.2 \
@@ -140,7 +140,7 @@ python3 huawei-cloud.py huawei_create_cce_nodepool \
 
 ```bash
 python3 huawei-cloud.py huawei_list_cce_nodepools \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_id=xxx
 ```
 
@@ -148,7 +148,7 @@ python3 huawei-cloud.py huawei_list_cce_nodepools \
 
 ```bash
 python3 huawei-cloud.py huawei_resize_cce_nodepool \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_id=xxx \
   nodepool_id=xxx \
   node_count=10 \
@@ -159,7 +159,7 @@ python3 huawei-cloud.py huawei_resize_cce_nodepool \
 
 ```bash
 python3 huawei-cloud.py huawei_resize_cce_nodepool \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_id=xxx \
   nodepool_id=xxx \
   node_count=3 \

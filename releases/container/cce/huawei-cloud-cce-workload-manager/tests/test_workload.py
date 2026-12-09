@@ -16,6 +16,19 @@ CLUSTER = '616694c4-eb18-11f1-a4ea-0255ac100242'
 COMMON = ['--region', 'cn-north-4', '--cluster-id', CLUSTER, '--project-id', 'project', '--namespace', 'test']
 
 
+def test_hcloud_forwards_domain_id():
+    env = {'HW_ACCESS_KEY': 'test-ak', 'HW_SECRET_KEY': 'test-sk', 'CCE_SKILL_DOMAIN_ID': 'account-id'}
+    with patch.object(workload, 'execute_read', return_value=subprocess.CompletedProcess([], 0, '{}', '')) as call:
+        workload.hcloud(['CCE', 'ListClusters'], env)
+    assert '--cli-domain-id=account-id' in call.call_args.args[0]
+
+
+def test_platform_token_is_accepted_without_propagation():
+    with patch.object(workload, 'execute', return_value=subprocess.CompletedProcess([], 0, '{}', '')) as call:
+        workload.main(['get'] + COMMON + ['--resource', 'pod', '--name', 'test', '--domain_id', 'account-id', '--x_user_auth_token', 'unused-secret'])
+    assert 'unused-secret' not in str(call.call_args)
+
+
 def test_workload_ready_checks_observed_status_and_revision():
     data = {'metadata': {'generation': 2}, 'spec': {'replicas': 1}, 'status': {'observedGeneration': 2, 'replicas': 1, 'updatedReplicas': 1, 'availableReplicas': 1}}
     assert workload.workload_ready('deployment', data)
@@ -72,6 +85,20 @@ def test_create_requires_token_and_binds_manifest(tmp_path):
     path.write_text(path.read_text().replace('one', 'two'))
     result = workload.main(args + ['--confirm-token', old_token])
     assert not result['success'] and 'does not match' in result['error']
+
+
+@pytest.mark.parametrize('action', ['create', 'apply'])
+def test_manifest_mutations_disable_openapi_validation_by_default(action, tmp_path):
+    path = tmp_path / 'cm.yaml'
+    path.write_text('apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: settings\ndata:\n  mode: one\n')
+    args = [action] + COMMON + ['--resource', 'configmap', '--manifest', str(path)]
+    preview = workload.main(args)
+    assert preview['preview']['allow_unvalidated'] is True
+    assert 'validation is disabled' in preview['warnings'][0]
+    with patch.object(workload, 'execute', return_value=subprocess.CompletedProcess([], 0, 'ok', '')) as call:
+        result = workload.main(args + ['--confirm-token', preview['confirmation_token']])
+    assert result['success']
+    assert '--validate=false' in call.call_args.args[0]
 
 
 def test_delete_is_r0_and_never_executes_before_confirmation():
@@ -190,6 +217,31 @@ def test_user_credentials_are_isolated():
     env = execute.call_args.args[1]
     assert env['HW_ACCESS_KEY'] == 'explicit-ak'
     assert 'HW_SECURITY_TOKEN' not in env and 'HUAWEI_AK' not in env and 'CCE_ENDPOINT' not in env
+
+
+def test_credential_aliases_are_forwarded_and_environment_isolated():
+    args = ['get'] + COMMON + ['--resource', 'pod', '--name', 'pod', '--ak', 'input-ak', '--sk=input-sk', '--security_token', 'input-token']
+    with patch.dict(workload.os.environ, {'HW_ACCESS_KEY': 'stale-ak', 'HW_SECRET_KEY': 'stale-sk', 'HW_SECURITY_TOKEN': 'stale-token'}, clear=False), \
+         patch.object(workload, 'execute', return_value=subprocess.CompletedProcess([], 0, '{}', '')) as execute:
+        result = workload.main(args)
+    assert result['success']
+    env = execute.call_args.args[1]
+    assert env['HW_ACCESS_KEY'] == 'input-ak' and env['HW_SECRET_KEY'] == 'input-sk' and env['HW_SECURITY_TOKEN'] == 'input-token'
+
+
+def test_conflicting_credential_aliases_and_empty_token_are_rejected():
+    args = ['get'] + COMMON + ['--resource', 'pod', '--name', 'pod']
+    with pytest.raises(SystemExit):
+        workload.main(args + ['--ak', 'first', '--cli-access-key', 'second', '--sk', 'secret'])
+    result = workload.main(args + ['--ak', 'first', '--sk', 'secret', '--security_token='])
+    assert not result['success']
+
+
+def test_explicit_security_token_reaches_hcloud():
+    env = {'HW_ACCESS_KEY': 'input-ak', 'HW_SECRET_KEY': 'input-sk', 'HW_SECURITY_TOKEN': 'input-token'}
+    with patch.object(workload, 'execute', return_value=response({'items': []})) as execute:
+        workload.hcloud(['CCE', 'ListClusters', '--cli-region=region'], env)
+    assert '--cli-security-token=input-token' in execute.call_args.args[0]
 
 
 @pytest.mark.parametrize('action,resource,extra,risk', [

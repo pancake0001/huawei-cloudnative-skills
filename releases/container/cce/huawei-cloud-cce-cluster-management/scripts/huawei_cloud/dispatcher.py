@@ -100,7 +100,7 @@ def _check_required(params: Dict[str, str], required: tuple) -> Optional[str]:
 def _handle_simple(params: Dict[str, str], service: str, operation: str,
                    required: tuple, confirm_required: bool) -> Dict[str, Any]:
     """Generic handler for simple hcloud tools."""
-    region = params.get("region") or os.environ.get("HW_REGION_NAME")
+    region = params.get("region")
     if not region:
         return {"success": False, "error": "region is required"}
 
@@ -199,10 +199,14 @@ def dispatch_action(action: str, params: Dict[str, str]) -> Dict[str, Any]:
     """Dispatch an action to the appropriate handler."""
     params = dict(params)  # copy to avoid mutation
     params["_action"] = action
+    if "region" not in params:
+        region = os.environ.get("HW_REGION_NAME")
+        if region:
+            params["region"] = region
 
     resolution = None
     if params.get("cluster_id"):
-        region = params.get("region") or os.environ.get("HW_REGION_NAME")
+        region = params.get("region")
         if not region:
             return {"success": False, "error": "region is required"}
         ctx = resolve_credentials(params.get("ak"), params.get("sk"), params.get("project_id"), region)

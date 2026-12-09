@@ -5,6 +5,7 @@ Query resources and monitoring data from Huawei Cloud
 """
 
 import sys
+import argparse
 import json
 import os
 import base64
@@ -315,7 +316,13 @@ def _dispatch_modular_action(action: str, params: Dict[str, Any]) -> Optional[Di
 
 def _parse_cli_params(args: List[str]) -> Dict[str, str]:
     """Parse key=value and --key=value/--key value CLI arguments."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument('--domain_id', '--domain-id', '--domian_id', dest='domain_id')
+    parser.add_argument('--x_user_auth_token', '--x-user-auth-token')
+    platform, args = parser.parse_known_args(args)
     params: Dict[str, str] = {}
+    if platform.domain_id is not None:
+        params['domain_id'] = platform.domain_id
     index = 0
 
     while index < len(args):

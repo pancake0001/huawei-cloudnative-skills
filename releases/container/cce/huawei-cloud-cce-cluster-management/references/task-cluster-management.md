@@ -39,7 +39,7 @@ The create commands below produce a preview only. After explicit user confirmati
 
 ```bash
 python3 huawei-cloud.py huawei_create_cce_cluster \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_name=my-cluster \
   flavor_id=cce.s1.small \
   vpc_id=xxx \
@@ -54,7 +54,7 @@ Turbo clusters use ENI container networking. Set `cluster_type=Turbo` explicitly
 
 ```bash
 python3 huawei-cloud.py huawei_create_cce_cluster \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_name=dev-turbo-cluster \
   cluster_type=Turbo \
   container_network_type=eni \
@@ -72,12 +72,12 @@ python3 huawei-cloud.py huawei_create_cce_cluster \
 ```bash
 # Preview deletion
 python3 huawei-cloud.py huawei_delete_cce_cluster \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_id=xxx
 
 # Confirm deletion
 python3 huawei-cloud.py huawei_delete_cce_cluster \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_id=xxx \
   confirm=true
 ```
@@ -86,7 +86,7 @@ python3 huawei-cloud.py huawei_delete_cce_cluster \
 
 ```bash
 python3 huawei-cloud.py huawei_hibernate_cce_cluster \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_id=xxx \
   confirm=true
 ```
@@ -95,7 +95,7 @@ python3 huawei-cloud.py huawei_hibernate_cce_cluster \
 
 ```bash
 python3 huawei-cloud.py huawei_awake_cce_cluster \
-  region=cn-north-4 \
+  region="<region>" \
   cluster_id=xxx \
   confirm=true
 ```

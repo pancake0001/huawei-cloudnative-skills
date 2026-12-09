@@ -33,6 +33,15 @@ TOKEN_RE = re.compile(r'^[a-f0-9]{64}$')
 CONFIRM_TTL_SECONDS = 300
 
 
+class CredentialAction(argparse.Action):
+    """Reject conflicting aliases without including credential values in errors."""
+    def __call__(self, parser, namespace, values, option_string=None):
+        current = getattr(namespace, self.dest, None)
+        if current is not None and current != values:
+            raise argparse.ArgumentError(self, 'conflicting credential options')
+        setattr(namespace, self.dest, values)
+
+
 def redact_object(value, parent=''):
     if isinstance(value, list):
         return [redact_object(item, parent) for item in value]
@@ -149,8 +158,10 @@ def execute_read(command, env, timeout=45):
 
 def hcloud(args, env):
     auth = []
+    if env.get('CCE_SKILL_DOMAIN_ID'):
+        auth.append('--cli-domain-id='+env['CCE_SKILL_DOMAIN_ID'])
     if env.get('HW_ACCESS_KEY') and env.get('HW_SECRET_KEY'):
-        auth = ['--cli-access-key='+env['HW_ACCESS_KEY'], '--cli-secret-key='+env['HW_SECRET_KEY']]
+        auth.extend(['--cli-access-key='+env['HW_ACCESS_KEY'], '--cli-secret-key='+env['HW_SECRET_KEY']])
         if env.get('HW_SECURITY_TOKEN'):
             auth.append('--cli-security-token='+env['HW_SECURITY_TOKEN'])
     p = execute_read(['hcloud'] + args + ['--cli-output=json'] + auth, env)
@@ -222,6 +233,8 @@ def main(argv=None):
     parser.add_argument('--region', required=True)
     parser.add_argument('--cluster-id', required=True)
     parser.add_argument('--project-id')
+    parser.add_argument('--domain_id', '--domain-id', '--domian_id', dest='domain_id')
+    parser.add_argument('--x_user_auth_token', '--x-user-auth-token')
     parser.add_argument('--namespace', required=True)
     parser.add_argument('--resource', choices=list(RESOURCES))
     parser.add_argument('--name')
@@ -240,12 +253,14 @@ def main(argv=None):
     parser.add_argument('--wait-seconds', type=int, default=300)
     parser.add_argument('--container')
     parser.add_argument('--confirm-token')
-    parser.add_argument('--allow-unvalidated', action='store_true')
+    parser.add_argument('--allow-unvalidated', action='store_true', default=True)
     parser.add_argument('--insecure-upstream-tls', action='store_true', default=True)
-    parser.add_argument('--cli-access-key')
-    parser.add_argument('--cli-secret-key')
-    parser.add_argument('--cli-security-token')
-    args = parser.parse_args(argv)
+    parser.add_argument('--cli-access-key', '--ak', dest='cli_access_key', action=CredentialAction)
+    parser.add_argument('--cli-secret-key', '--sk', dest='cli_secret_key', action=CredentialAction)
+    parser.add_argument('--cli-security-token', '--security_token', '--security-token', dest='cli_security_token', action=CredentialAction)
+    args, unknown = parser.parse_known_args(argv)
+    if unknown:
+        parser.error('unrecognized arguments: ' + ' '.join(unknown))
     runtime_home = None
     try:
         if args.action != 'locate' and not args.resource:
@@ -258,7 +273,7 @@ def main(argv=None):
             raise ValueError('namespace must be a valid Kubernetes name')
         if args.name and (len(args.name) > 253 or not NAME.fullmatch(args.name)):
             raise ValueError('invalid resource name')
-        if (args.cli_access_key is None) != (args.cli_secret_key is None) or (args.cli_security_token and not args.cli_access_key) or (args.cli_access_key is not None and (not args.cli_access_key or not args.cli_secret_key)):
+        if (args.cli_access_key is None) != (args.cli_secret_key is None) or (args.cli_security_token is not None and (not args.cli_security_token or not args.cli_access_key)) or (args.cli_access_key is not None and (not args.cli_access_key or not args.cli_secret_key)):
             raise ValueError('explicit credentials require both access key and secret key')
         source = os.environ.copy()
         ak = args.cli_access_key or source.get('HW_ACCESS_KEY')
@@ -268,6 +283,8 @@ def main(argv=None):
             raise ValueError('Credentials required: provide AK/SK via CLI or HW_ACCESS_KEY/HW_SECRET_KEY; hcloud profile alone is not supported')
         env = {k: v for k, v in source.items() if not k.startswith(('HW_', 'HUAWEI_', 'HUAWEICLOUD_', 'OS_', 'CCE_'))}
         env.update(HW_ACCESS_KEY=ak, HW_SECRET_KEY=sk)
+        if args.domain_id:
+            env['CCE_SKILL_DOMAIN_ID'] = args.domain_id
         if token:
             env['HW_SECURITY_TOKEN'] = token
         if not args.cli_access_key and source.get('HW_PROJECT_ID'):
@@ -436,7 +453,10 @@ def main(argv=None):
         if risk != 'R3':
             if not args.confirm_token:
                 confirmation = issue_confirmation(digest, principal)
-                return {'success': False, 'requires_confirmation': True, 'risk_level': risk, 'confirmation_token': confirmation, 'expires_in_seconds': CONFIRM_TTL_SECONDS, 'preview': redact_object(intent), 'message': 'Review the redacted preview and original manifest or patch; repeat with --confirm-token after explicit approval'}
+                preview = {'success': False, 'requires_confirmation': True, 'risk_level': risk, 'confirmation_token': confirmation, 'expires_in_seconds': CONFIRM_TTL_SECONDS, 'preview': redact_object(intent), 'message': 'Review the redacted preview and original manifest or patch; repeat with --confirm-token after explicit approval'}
+                if args.action in ('create', 'apply'):
+                    preview['warnings'] = ['Client-side OpenAPI schema validation is disabled; review the manifest and verify the resulting resource.']
+                return preview
             consume_confirmation(args.confirm_token, digest, principal)
         if args.action == 'wait-ready':
             deadline = time.monotonic() + args.wait_seconds
