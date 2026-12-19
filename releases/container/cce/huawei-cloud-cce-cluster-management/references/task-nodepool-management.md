@@ -20,7 +20,8 @@ Node pool lifecycle management, including creating node pools, querying node poo
 | `availability_zone`  | Availability zone     | `cn-north-4a`     |
 | `root_volume_size`   | System disk size (GB) | `40`              |
 | `root_volume_type`   | System disk type      | `GPSSD`           |
-| `initial_node_count` | Initial node count    | `1`               |
+
+`initial_node_count` is optional and defaults to **1**. Specify `initial_node_count=0` for an empty pool. `min_node_count` and `max_node_count` are required when `autoscaling_enabled=true`.
 
 ### Login Authentication — Three-Level Priority
 
@@ -61,11 +62,11 @@ Node pools in Turbo (ENI network) clusters must use ENI-compatible flavors. Inco
 
 | Parameter             | Description         | Default Value       |
 | --------------------- | ------------------- | ------------------- |
-| `os_type`             | Operating system    | `EulerOS`           |
+| `os_type`             | Operating system    | `Huawei Cloud EulerOS 2.0` |
 | `subnet_id`           | Subnet ID           | Uses cluster subnet |
 | `autoscaling_enabled` | Enable auto-scaling | `false`             |
-| `min_node_count`      | Minimum node count  | 0                   |
-| `max_node_count`      | Maximum node count  | 0                   |
+| `min_node_count`      | Minimum node count  | Required when autoscaling is enabled |
+| `max_node_count`      | Maximum node count  | Required when autoscaling is enabled |
 
 ## Scaling Parameters
 
@@ -75,7 +76,7 @@ Node pools in Turbo (ENI network) clusters must use ENI-compatible flavors. Inco
 | `cluster_id`  | Cluster ID                                               | Yes      |
 | `nodepool_id` | Node pool ID **or name** (resolved to UID automatically) | Yes      |
 | `node_count`  | Target node count                                        | Yes      |
-| `confirm`     | Confirm execution                                        | Yes      |
+| `confirmation_token` | One-use token returned by the resize preview, passed after user confirmation | Yes, to execute |
 
 ## Node Pool States
 
@@ -87,6 +88,8 @@ Node pools in Turbo (ENI network) clusters must use ENI-compatible flavors. Inco
 | Error    | Abnormal state      |
 
 ## Operation Instructions
+
+Creation commands below return a preview, not a created pool. After explicit user confirmation, repeat the identical command and credentials with `confirmation_token=<token-from-preview>`; the token expires after five minutes. Check the effective node count, disk, subnet, login source and possible charges first.
 
 ### Create Node Pool (Standard Cluster)
 
@@ -146,22 +149,24 @@ python3 huawei-cloud.py huawei_list_cce_nodepools \
 
 ### Scale Up Node Pool
 
+First use `huawei_prepare_cce_nodepool_resize` to convert a requested increment to a desired total. The command below returns a token-bound preview; after user approval repeat the same inputs and credentials with `confirmation_token=<preview-token>`.
+
 ```bash
 python3 huawei-cloud.py huawei_resize_cce_nodepool \
   region="<region>" \
   cluster_id=xxx \
   nodepool_id=xxx \
-  node_count=10 \
-  confirm=true
+  node_count=10
 ```
 
 ### Scale Down Node Pool
 
+The command below also returns a preview. Repeat the same request with `confirmation_token=<preview-token>` only after user approval.
+
 ```bash
 python3 huawei-cloud.py huawei_resize_cce_nodepool \
   region="<region>" \
   cluster_id=xxx \
   nodepool_id=xxx \
-  node_count=3 \
-  confirm=true
+  node_count=3
 ```

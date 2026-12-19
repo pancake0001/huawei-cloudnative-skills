@@ -34,6 +34,9 @@ def test_nodepool_discovery_returns_candidates_not_a_selection():
     assert result["candidates"]["availability_zones"][0]["id"] == "az1"
     assert result["candidates"]["node_flavors"][0]["id"] == "ecs1"
     assert "flavor" not in result["parameters"] and "availability_zone" not in result["parameters"]
+    notes = " ".join(result["notes"])
+    assert "SSH key pair" in notes and "process listings" in notes
+    assert "CCE_NODE_PASSWORD" in notes and "random password" in notes and "not returned" in notes
 
 
 def test_cluster_rejects_subnet_in_another_vpc():
@@ -51,6 +54,30 @@ def test_nodepool_preview_uses_cluster_subnet_without_exposing_password():
     assert result["ready"] and result["parameters"]["subnet_id"] == "s1"
     assert result["parameters"]["initial_node_count"] == "1"
     assert "secret-password" not in str(result)
+
+
+def test_direct_node_preflight_uses_actual_count_and_hides_synthetic_fields():
+    data = {"success": True, "data": {"metadata": {"name": "c"}, "spec": {"category": "Turbo", "hostNetwork": {"subnet": "s1"}}}}
+    params = {"region": "r", "cluster_id": "c1", "flavor": "f", "availability_zone": "az", "root_volume_size": "40", "root_volume_type": "SSD", "node_count": "2"}
+    with patch.object(preflight, "resolve_credentials", return_value=CTX), patch.object(preflight, "run", return_value=data):
+        result = preflight.prepare_node(params)
+    assert result['ready'] and result['parameters']['node_count'] == '2'
+    assert 'nodepool_name' not in result['parameters'] and 'initial_node_count' not in result['parameters']
+    assert result['checks']['eni_compatibility'] == 'not_checked'
+
+
+def test_direct_node_preflight_rejects_zero_count():
+    with pytest.raises(ValueError, match='positive'):
+        preflight.prepare_node({'node_count': '0'})
+
+
+@pytest.mark.parametrize('volumes', ['[{"size":0,"type":"SSD"}]', '[{"size":100}]', '[{"size":100,"type":"SSD","extra":"x"}]', '[{"size":true,"type":"SSD"}]'])
+def test_nodepool_preflight_rejects_invalid_data_volumes(volumes):
+    data = {"success": True, "data": {"metadata": {"name": "c"}, "spec": {"category": "Turbo", "hostNetwork": {"subnet": "s1"}}}}
+    params = {"region": "r", "cluster_id": "c1", "nodepool_name": "pool", "flavor": "f", "availability_zone": "az", "root_volume_size": "40", "root_volume_type": "SSD", "data_volumes": volumes}
+    with patch.object(preflight, "resolve_credentials", return_value=CTX), patch.object(preflight, "run", return_value=data):
+        result = preflight.prepare_nodepool(params)
+    assert not result['success'] and ('data volume' in result['error'] or 'data_volumes' in result['error'])
 
 
 @pytest.mark.parametrize("args,current,expected", [({"add_count": "2"}, 3, 5), ({"remove_count": "2"}, 3, 1), ({"node_count": "0"}, 3, 0)])

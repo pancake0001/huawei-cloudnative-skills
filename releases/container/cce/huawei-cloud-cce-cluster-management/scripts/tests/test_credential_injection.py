@@ -25,6 +25,23 @@ def test_injection_resolves_and_marks_injected():
     assert ctx.injected is True
 
 
+def test_hcloud_password_is_redacted_from_error_command_and_json():
+    ctx = CredentialCtx('access-value', 'secret-value', None, 'project')
+    command = ['hcloud', 'CCE', 'CreateNode', '--spec.login.userPassword.password=hashed-password']
+    response = subprocess.CompletedProcess(command, 1, '{"error":"hashed-password"}', 'failed hashed-password')
+    result = hr._normalize_hcloud_result(command, response, ctx, 'CCE', 'CreateNode')
+    assert 'hashed-password' not in str(result)
+    assert '--spec.login.userPassword.password=***' in result['command']
+
+
+def test_hcloud_password_is_redacted_from_structured_api_errors():
+    ctx = CredentialCtx('access-value', 'secret-value', None, 'project')
+    command = ['hcloud', 'CCE', 'CreateNode', '--spec.login.userPassword.password=hashed-password']
+    response = subprocess.CompletedProcess(command, 0, '{"error_code":"bad","message":"hashed-password","extra":{"password":"hashed-password"}}', '')
+    result = hr._normalize_hcloud_result(command, response, ctx, 'CCE', 'CreateNode')
+    assert not result['success'] and 'hashed-password' not in str(result)
+
+
 def test_env_mode_not_injected():
     os.environ["HW_ACCESS_KEY"], os.environ["HW_SECRET_KEY"] = "EAK", "ESK"
     ctx = resolve_credentials(region="cn-north-4", fetch_project_id=False)

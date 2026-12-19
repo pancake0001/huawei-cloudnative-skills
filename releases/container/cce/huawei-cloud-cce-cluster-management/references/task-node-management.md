@@ -86,6 +86,8 @@ Nodes in Turbo (ENI network) clusters must use flavors that support ENI (such as
 
 ## Operation Description
 
+Direct-node creation returns a preview and one-use confirmation token. After explicit user confirmation, repeat exactly the same inputs and credentials with `confirmation_token=<preview-token>`; `confirm=true` does not execute creation. Review the effective count, network, disks, login source and potential charges first.
+
 | Operation         | Function                                                     | Risk Level | Requires Confirmation |
 | ----------------- | ------------------------------------------------------------ | ---------- | --------------------- |
 | Create Node       | Add node                                                     | 🟢 Low     | No                    |

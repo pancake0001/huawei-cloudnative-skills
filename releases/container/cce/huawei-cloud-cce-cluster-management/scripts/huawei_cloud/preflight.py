@@ -168,6 +168,11 @@ def prepare_nodepool(params):
             volumes = json.loads(values["data_volumes"])
             if not isinstance(volumes, list) or any(not isinstance(item, dict) for item in volumes):
                 raise ValueError("data_volumes must be a JSON array of objects")
+            for volume in volumes:
+                if set(volume) - {"size", "type"} or "size" not in volume or "type" not in volume:
+                    raise ValueError("each data_volumes item must contain only size and type")
+                if _nonnegative(volume["size"], "data volume size") == 0 or not isinstance(volume["type"], str) or not volume["type"].strip():
+                    raise ValueError("each data volume requires a positive size and non-empty type")
         if autoscaling == "true" and values.get("min_node_count") is not None and values.get("max_node_count") is not None:
             minimum = _nonnegative(values["min_node_count"], "min_node_count")
             maximum = _nonnegative(values["max_node_count"], "max_node_count")
@@ -191,9 +196,11 @@ def prepare_nodepool(params):
     return _result("prepare_cce_nodepool", params, values, missing,
                    cluster={"id": params["cluster_id"], "name": (data.get("metadata") or {}).get("name"), "category": spec.get("category")},
                    login={"ssh_key_provided": bool(params.get("ssh_key")), "password_provided": bool(params.get("password"))},
+                   checks={"flavor_zone_compatibility": "not_checked", "flavor_stock": "not_checked", "eni_compatibility": "not_checked", "os_compatibility": "not_checked", "disk_compatibility": "not_checked", "quota": "not_checked", "price": "not_checked"},
                    candidates=candidates, warnings=warnings,
                    notes=["Verify node flavor, zone, OS and disk compatibility and pricing before confirming.",
-                          "If no SSH key or password is supplied, the execution tool may use CCE_NODE_PASSWORD or generate a password.",
+                          "Prefer an existing SSH key pair; passwords supplied as command arguments may be exposed in process listings or shell history.",
+                          "If no SSH key or password is supplied, the execution tool uses CCE_NODE_PASSWORD if set; otherwise it generates a random password that is not returned and must be reset for password login.",
                           "This preview does not validate quotas or create resources."])
 
 
@@ -244,3 +251,20 @@ def prepare_nodepool_resize(params):
                    {"cluster_id": params["cluster_id"], "nodepool_id": metadata.get("uid"), "nodepool_name": metadata.get("name"), "current_node_count": current, "node_count": desired, "change": desired - current}, [],
                    notes=["Re-run this preview immediately before confirmation; node count can change concurrently.",
                           "Scaling out may incur charges; scaling in may disrupt workloads or remove nodes."])
+
+
+def prepare_node(params):
+    """Reuse node-pool input checks for a direct node-creation preview."""
+    count = _nonnegative(params.get('node_count', '1'), 'node_count')
+    if count < 1:
+        raise ValueError('node_count must be a positive integer')
+    preview = prepare_nodepool({**params, 'nodepool_name': 'node-preview', 'initial_node_count': str(count), 'autoscaling_enabled': 'false'})
+    if preview.get('success'):
+        preview['action'] = 'prepare_cce_node'
+        values = preview.get('parameters') or {}
+        values.pop('nodepool_name', None)
+        values.pop('initial_node_count', None)
+        values.pop('autoscaling_enabled', None)
+        values['node_count'] = str(count)
+        preview['notes'].append('Direct node creation may incur charges; verify flavor, zone, disk and subnet before confirmation.')
+    return preview

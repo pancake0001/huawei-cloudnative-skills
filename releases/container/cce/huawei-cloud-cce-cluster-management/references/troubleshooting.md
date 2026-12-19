@@ -79,19 +79,18 @@ hcloud CCE ListClusters --cli-region="<region>"
 
 **Possible Causes:**
 
-- Forgot to add `confirm=true` parameter
+- Did not obtain a token-bound preview or did not supply its `confirmation_token`
 - Node pool is currently scaling
 
 **Solutions:**
 
 ```bash
-# Add confirm parameter
+# Obtain a preview; after user confirmation repeat the same command with confirmation_token=<preview-token>.
 python3 huawei-cloud.py huawei_resize_cce_nodepool \
   region="<region>" \
   cluster_id=xxx \
   nodepool_id=xxx \
-  node_count=5 \
-  confirm=true
+  node_count=5
 ```
 
 ### 5. Password-related errors when creating nodes/node pools

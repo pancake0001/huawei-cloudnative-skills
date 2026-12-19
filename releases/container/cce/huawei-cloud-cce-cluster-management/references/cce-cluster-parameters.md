@@ -104,12 +104,12 @@ The skill uses SHA-512 crypt with 5000 rounds and base64-encodes the result. It 
 
 | Parameter             | Description                        | Default Value                    |
 | --------------------- | ---------------------------------- | -------------------------------- |
-| `os_type`             | Operating system                   | `EulerOS`                        |
+| `os_type`             | Operating system                   | `Huawei Cloud EulerOS 2.0`        |
 | `data_volumes`        | Data volume configuration JSON     | Required for some specifications |
 | `subnet_id`           | Subnet ID                          | Uses cluster subnet              |
 | `autoscaling_enabled` | Enable autoscaling                 | `false`                          |
-| `min_node_count`      | Minimum node count for autoscaling | 0                                |
-| `max_node_count`      | Maximum node count for autoscaling | 0                                |
+| `min_node_count`      | Minimum node count for autoscaling | Required when autoscaling is enabled |
+| `max_node_count`      | Maximum node count for autoscaling | Required when autoscaling is enabled |
 
 ### Data Volumes (data_volumes)
 
@@ -170,7 +170,7 @@ The skill handles this automatically using system SHA-512 crypt or OpenSSL. Pass
 
 ## Example
 
-Cluster creation examples produce a preview. Only after explicit user confirmation, repeat the same command and credentials with `confirmation_token=<token>` from the preview. The token expires after five minutes and can be used once.
+Cluster, node-pool, and direct-node creation examples produce a preview. Only after explicit user confirmation, repeat the same command and credentials with `confirmation_token=<token>` from the preview. The token expires after five minutes and can be used once.
 
 ### Create a Cluster Using the Default Turbo Category
 
