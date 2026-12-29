@@ -24,7 +24,7 @@
 | --- | ---------------- | ------------------------------------------------------- | ------------------------------------- |
 | 2.1 | Create node pool | `huawei_create_cce_nodepool` with flavor and node count | Node pool created, node count matches |
 | 2.2 | List node pools  | `huawei_list_cce_nodepools`                             | Returns all node pools in cluster     |
-| 2.3 | Resize node pool | `huawei_resize_cce_nodepool` + `confirm=true`           | Node count changed successfully       |
+| 2.3 | Resize node pool | `huawei_resize_cce_nodepool` preview, user confirmation and one-use `confirmation_token` | Node count changed successfully |
 | 2.4 | Delete node pool | `huawei_delete_cce_nodepool` + `confirm=true`           | Node pool deleted                     |
 
 > **⚠️ Cost & Risk Warnings:**
@@ -60,8 +60,8 @@
 | --- | ---------------- | -------------------------------------------------------- | ----------------------------------- |
 | 4.1 | List addons      | `huawei_list_cce_addons`                                 | Returns all addons in cluster       |
 | 4.2 | Get addon detail | `huawei_get_cce_addon_detail` with addon UID             | Returns addon configuration details |
-| 4.3 | Install addon    | `huawei_install_cce_addon` with template name and params | Addon status becomes `running`      |
-| 4.4 | Update addon     | `huawei_update_cce_addon` with new config                | Addon configuration updated         |
+| 4.3 | Install addon    | `huawei_install_cce_addon` preview and one-use confirmation token | Request accepted; verify add-on reaches `running` |
+| 4.4 | Update addon     | `huawei_update_cce_addon` preview and one-use confirmation token | Request accepted; verify add-on configuration and status |
 | 4.5 | Uninstall addon  | `huawei_uninstall_cce_addon` + `confirm=true`            | Addon removed                       |
 
 > **⚠️ Risk Warnings:**
@@ -73,13 +73,13 @@
 
 | #   | Acceptance Item    | Verification Method                            | Expected Result                        |
 | --- | ------------------ | ---------------------------------------------- | -------------------------------------- |
-| 5.1 | Bind cluster EIP   | `huawei_bind_cce_cluster_eip`                  | Cluster obtains public access endpoint |
-| 5.2 | Auto-create EIP    | `huawei_bind_cce_cluster_eip` without `eip_id` | Auto-creates and binds EIP             |
-| 5.3 | Unbind cluster EIP | `huawei_unbind_cce_cluster_eip`                | EIP unbound from cluster               |
+| 5.1 | Bind cluster EIP   | `huawei_bind_cce_cluster_eip` with explicit EIP, preview and confirmation token | Cluster obtains public access endpoint |
+| 5.2 | Missing EIP        | `huawei_bind_cce_cluster_eip` without `eip_id` | Stops without selecting or creating an EIP |
+| 5.3 | Unbind cluster EIP | Preview and confirm `huawei_unbind_cce_cluster_eip` | EIP unbound from cluster |
 
 > **⚠️ Cost Warning:**
 >
-> - **Bind EIP** (5.1, 5.2): EIP incurs bandwidth charges. If auto-creating (5.2), inform the user that a new EIP with traffic billing (5 Mbps) will be created.
+> - **Bind EIP** (5.1): EIP usage may incur bandwidth charges. Review the explicitly selected EIP and public exposure with the user.
 
 ## 6. Kubeconfig Retrieval
 

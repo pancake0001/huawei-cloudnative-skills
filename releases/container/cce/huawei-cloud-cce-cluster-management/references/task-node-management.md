@@ -86,6 +86,8 @@ Nodes in Turbo (ENI network) clusters must use flavors that support ENI (such as
 
 ## Operation Description
 
+Direct-node creation returns a preview and one-use confirmation token. After explicit user confirmation, repeat exactly the same inputs and credentials with `confirmation_token=<preview-token>`; `confirm=true` does not execute creation. Review the effective count, network, disks, login source and potential charges first.
+
 | Operation         | Function                                                     | Risk Level | Requires Confirmation |
 | ----------------- | ------------------------------------------------------------ | ---------- | --------------------- |
 | Create Node       | Add node                                                     | 🟢 Low     | No                    |
@@ -133,7 +135,7 @@ pods while respecting `PodDisruptionBudget` (PDB). The underlying command is:
 kubectl drain <node> --ignore-daemonsets --delete-emptydir-data --grace-period=30 --timeout=120s
 ```
 
-DaemonSet pods and emptyDir data are evicted automatically; PDB-governed workloads may block the drain until evictable.
+DaemonSet pods are normally left on the node. Eligible pods using `emptyDir` may be evicted and their `emptyDir` data is deleted; PDB-governed workloads may block the drain until evictable.
 
 ```bash
 # 1. Mark node as unschedulable (kubectl cordon)
@@ -152,4 +154,4 @@ python3 huawei-cloud.py huawei_cce_node_uncordon \
 ```
 
 > Note: `drain` already cordons the node, so steps 1 and 2 are alternatives depending on whether you want to evict pods. To preview the pods that would be
-> affected by a drain, call `huawei_cce_node_drain` without `confirm=true` — the response includes an `affected_pods` list.
+> affected by a drain, call `huawei_cce_node_drain` without `confirm=true`. A complete response includes `affected_pods` and `scope_complete=true`; an incomplete or failed inspection blocks drain rather than returning an empty list. The list is a point-in-time snapshot, not a lock, and includes DaemonSet pods. See [tool-parameters.md](tool-parameters.md#node-tools) for permissions and scan limits.

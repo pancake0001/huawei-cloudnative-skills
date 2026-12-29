@@ -2,7 +2,7 @@
 name: huawei-cloud-cce-cluster-management
 description: |
   Huawei Cloud CCE (Cloud Container Engine) cluster lifecycle management skill using hcloud CLI (KooCLI) for Huawei Cloud API calls and kubectl cce plugin for Kubernetes node operations (cordon/uncordon/drain/status).
-  Use this skill when the user wants to: (1) create, delete, hibernate, or awake CCE clusters, (2) list clusters and query cluster/node/nodepool/addon information, (3) manage node pools (create, delete, resize), (4) manage nodes (create, delete, cordon, uncordon, drain), (5) manage addons (install, uninstall, update), (6) bind/unbind cluster EIP for public access, (7) get cluster kubeconfig.
+  Use this skill when the user wants to: (1) create, delete, hibernate, or awake CCE clusters, (2) list clusters and query cluster/node/nodepool/addon information, (3) manage node pools and extension scaling groups (create, update, delete, resize), (4) manage nodes (create, delete, cordon, uncordon, drain), (5) manage addons (install, uninstall, update), (6) bind/unbind cluster EIP for public access, (7) get cluster kubeconfig.
   Trigger: user mentions "CCE cluster", "create cluster", "delete cluster", "node pool", "node management", "hibernate cluster", "awake cluster", "addon", "kubeconfig", or "EIP binding"
 tags: [cce, kubernetes, cluster-management, nodepool, addon]
 version: 2.0.0
@@ -30,7 +30,7 @@ credential handling, and command usage. Follow its [plugin usage](references/kub
 
 > **This skill strictly enforces a two-step confirmation mechanism for all dangerous operations to prevent accidental service disruption or data loss.**
 
-Destructive and disruptive operations listed below require `confirm=true`. Cluster creation instead requires the one-use `confirmation_token` from its preview; `confirm=true` alone never creates a cluster.
+Destructive and disruptive operations listed below require `confirm=true` where supported. Cluster, node-pool and direct-node creation, node-pool resizing and configuration changes, add-on install/update, and EIP bind/unbind instead require the one-use `confirmation_token` from their previews; `confirm=true` alone does not authorize those actions.
 
 #### Operations Requiring Confirmation
 
@@ -213,6 +213,8 @@ Ensure the IAM user has the minimum required permissions:
 
 For the required and optional parameters of every public tool, defaults, JSON formats, and runnable examples, read [Tool Parameters](references/tool-parameters.md) before invoking a tool. In particular, create-nodepool uses `initial_node_count`, while resize-nodepool requires `node_count` as the desired total, not the number to add or remove.
 
+Collect all required and conditionally required inputs together before executing a change; present missing choices in one request. For cluster creation collect `region`, `cluster_name`, `vpc_id`, `subnet_id`, and `flavor_id`. For node-pool creation collect `region`, `cluster_id`, `nodepool_name`, `flavor`, `availability_zone`, `root_volume_size`, and `root_volume_type`; additionally collect `min_node_count` and `max_node_count` when autoscaling is enabled. For resizing collect `region`, `cluster_id`, `nodepool_id`, and the requested desired total or increase/decrease. Use read-only preparation to resolve candidates and calculate the desired total; never guess a resource. Show the effective defaults, node count, network, disks, login method, charges and disruption before confirmation. If the user wants an empty pool, explicitly use `initial_node_count=0` rather than accepting its default of 1. A `needs_input` response lists all missing required parameters; do not repeatedly invoke the creation tool with guessed values.
+
 ### Guided Preparation
 
 Use the read-only preparation tools before creating a cluster or node pool or resizing a node pool. They do not perform the operation. Ask the user for missing choices; never select a VPC, subnet, specification, zone, or node pool automatically. `ready=true` means only that the preflight has the inputs it checks; compatibility, quota, pricing, and operation success are not guaranteed.
@@ -223,7 +225,11 @@ Use the read-only preparation tools before creating a cluster or node pool or re
 | `huawei_prepare_cce_nodepool` | `region`, `cluster_id` | Read the cluster, suggest its host subnet, and show missing parameters and zone or ECS specification candidates. |
 | `huawei_prepare_cce_nodepool_resize` | `region`, `cluster_id` | List node pools if no target is supplied; otherwise compute the desired total from `node_count`, `add_count`, or `remove_count`. |
 
-For resizing, show the exact cluster, node pool, current count, requested change, desired total, and possible cost or workload disruption. Obtain explicit user confirmation. Re-run the preflight immediately before execution and stop for renewed confirmation if the count or target changes; the preview is not an atomic lock. Pass the resulting `nodepool_id`, desired total as `node_count`, and preview's current count as `expected_node_count` to `huawei_resize_cce_nodepool` with `confirm=true`. The tool rechecks the count, but the subsequent scale API call is not an atomic compare-and-swap. For cluster creation, call the existing creation tool once for its token-bound preview and repeat the same inputs with `confirmation_token` only after explicit user confirmation. Never expose credentials or passwords in previews.
+For resizing, use `huawei_prepare_cce_nodepool_resize` to determine the desired total, then call `huawei_resize_cce_nodepool` with that `node_count` for its token-bound preview. Show the exact cluster, pool, current count, change, desired total, and possible cost or disruption; after explicit user confirmation repeat the identical resize inputs and credentials with `confirmation_token`. The tool rechecks the count and stops if it changed; the recheck and cloud call are not atomic. Cluster, node-pool, and direct-node creation follow the same token-bound preview and confirmation pattern. Never expose credentials or passwords in previews.
+
+For node and node-pool creation, obtain the user's data-disk configuration (`data_volumes`) before preview. If the user explicitly chooses to try without a data disk after reviewing the risk, pass `allow_no_data_volumes=true`; this does not establish CCE compatibility. Never silently invent or omit the data disk.
+
+For node-pool login, recommend an existing SSH key pair (`ssh_key`). A password supplied as a command argument may be visible in process listings or shell history. If neither `ssh_key` nor `password` is supplied, creation uses `CCE_NODE_PASSWORD` when set; otherwise it generates a random password that is not returned, so password login later requires a reset. Explain the effective choice before confirmation without displaying the password.
 
 The creation preview distinguishes `parameters_complete` from individual `checks`: an API-listed flavor or observed subnet IP count is not a guarantee of category compatibility or capacity. Show unchecked price, Kubernetes-version and remaining quota details to the user. Display the effective Pod ENI subnet, including fallback to the node subnet when applicable; this tool does not request an EIP. It checks for an existing exact cluster name both before issuing and consuming a token, but this is not an atomic uniqueness lock. On timeout or an uncertain result, inspect the cluster and its job before retrying.
 
@@ -257,7 +263,7 @@ If a required `cluster_id` is missing, or any supplied `cluster_id` is invalid, 
 | `vpc_id`                 | ✅       | —          | VPC ID                                                                |
 | `subnet_id`              | ✅       | —          | Subnet ID                                                             |
 | `flavor_id`              | ✅ for confirmation | Not specified | Cluster specification, e.g. `cce.s1.small`; not the ECS node flavor |
-| `confirm`                | ❌       | `false`    | Danger confirmation flag, required `true` for delete/hibernate/resize |
+| `confirm`                | Operation-specific | `false` | Used for certain delete/hibernate operations; node-pool resize uses `confirmation_token` instead |
 
 Cluster `flavor_id` and node `flavor` are different parameters. Select a supported cluster specification before creation; the guarded entry point will not issue a confirmation token without it. Node and node-pool creation use `flavor` for the ECS instance specification, such as `c7.large.2`.
 
@@ -268,8 +274,8 @@ Cluster `flavor_id` and node `flavor` are different parameters. Select a support
 | `nodepool_name`    | ✅       | —       | Node pool name, recommended `<env>-<role>-pool` |
 | `initial_node_count` | ❌     | `1`     | Initial node count when creating a node pool    |
 | `node_count`       | Operation-specific | — | Desired total node count when resizing a node pool |
-| `min_node_count`   | ❌       | —       | Auto-scaling minimum                            |
-| `max_node_count`   | ❌       | —       | Auto-scaling maximum                            |
+| `min_node_count`   | Required when autoscaling is enabled | — | Auto-scaling minimum; non-negative integer |
+| `max_node_count`   | Required when autoscaling is enabled | — | Auto-scaling maximum; no less than the minimum |
 | `ssh_key`          | ❌       | —       | SSH key pair name, takes priority over password |
 | `flavor`           | ✅       | —       | ECS node specification, e.g. `c7.large.2`       |
 | `availability_zone` | ✅      | —       | Node availability zone                          |
@@ -282,7 +288,7 @@ Cluster `flavor_id` and node `flavor` are different parameters. Select a support
 | Parameter  | Required | Default | Description                                        |
 | ---------- | -------- | ------- | -------------------------------------------------- |
 | `duration` | ❌       | `30`    | Kubeconfig validity period (days), pass as integer |
-| `eip_id`   | ❌       | auto    | EIP ID, auto-find or create if not provided        |
+| `eip_id`   | Required for binding | — | Explicitly selected existing EIP ID; never auto-select or auto-create |
 | `addon_id` | ❌       | —       | Addon ID (UID), required for detail query          |
 
 ## Core Commands
@@ -304,12 +310,10 @@ Cluster `flavor_id` and node `flavor` are different parameters. Select a support
 | `huawei_delete_cce_cluster`     | Delete CCE cluster                               | 🔴 Critical | **Yes**               |
 | `huawei_hibernate_cce_cluster`  | Hibernate cluster                                | 🟠 High     | **Yes**               |
 | `huawei_awake_cce_cluster`      | Awake cluster                                    | 🟠 High     | No                    |
-| `huawei_bind_cce_cluster_eip`   | Bind cluster EIP (auto-find/create if no eip_id) | 🟢 Low      | No                    |
-| `huawei_unbind_cce_cluster_eip` | Unbind cluster EIP                               | 🟡 Medium   | No                    |
+| `huawei_bind_cce_cluster_eip`   | Bind the explicitly selected existing EIP        | 🟠 R1       | **Yes, one-use token** |
+| `huawei_unbind_cce_cluster_eip` | Unbind cluster EIP                               | 🟠 R1       | **Yes, one-use token** |
 
-> **Dynamic EIP Binding:** `huawei_bind_cce_cluster_eip` supports dynamic EIP assignment. If `eip_id` is not provided, the skill automatically: (1) lists
-> existing EIPs and finds an unbound one (status=DOWN), (2) if none available, creates a new EIP (traffic billing, 5Mbps, PER share type), (3) binds it to the
-> cluster. The response includes `eip_created` (true/false), `eip_id`, `eip_address`, and `public_endpoint` (the External API URL).
+> Binding requires an explicitly selected existing `eip_id`; it never selects or creates an EIP. Binding and unbinding return a preview first. After explicit user confirmation, repeat the same inputs and credentials with the one-use `confirmation_token`; verify the resulting endpoint. Public access and EIP charges must be reviewed before confirmation.
 
 **Recommended defaults:**
 
@@ -324,9 +328,13 @@ Cluster `flavor_id` and node `flavor` are different parameters. Select a support
 | Tool | Required parameters | Risk Level | Requires Confirmation |
 | --- | --- | --- | --- |
 | `huawei_list_cce_nodepools` | `region`, `cluster_id` | 🟢 Low | No |
-| `huawei_create_cce_nodepool` | `region`, `cluster_id`, `nodepool_name`, `flavor`, `availability_zone`, `root_volume_size`, `root_volume_type` | 🟢 Low | No |
+| `huawei_create_cce_nodepool` | `region`, `cluster_id`, `nodepool_name`, `flavor`, `availability_zone`, `root_volume_size`, `root_volume_type` | 🟠 R1 | **Yes, one-use token** |
+| `huawei_add_cce_nodepool_scale_group` | `region`, `cluster_id`, `nodepool_id`, `scale_group_name`, `flavor` | 🟠 R1 | **Yes, one-use token** |
+| `huawei_update_cce_nodepool` | `region`, `cluster_id`, `nodepool_id`, at least one update field | 🟠 R1 | **Yes, one-use token** |
+| `huawei_update_cce_nodepool_scale_group` | `region`, `cluster_id`, `nodepool_id`, `scale_group_id`, at least one update field | 🟠 R1 | **Yes, one-use token** |
+| `huawei_delete_cce_nodepool_scale_group` | `region`, `cluster_id`, `nodepool_id`, `scale_group_id` | 🔴 R0 | **Yes, one-use token** |
 | `huawei_delete_cce_nodepool` | `region`, `cluster_id`, `nodepool_id` | 🟠 High | **Yes** |
-| `huawei_resize_cce_nodepool` | `region`, `cluster_id`, `nodepool_id`, `node_count` (desired total) | 🟡 Medium | **Yes** |
+| `huawei_resize_cce_nodepool` | `region`, `cluster_id`, `nodepool_id`, `node_count` (desired total) | 🟠 R1 | **Yes, one-use token** |
 
 **Recommended defaults:**
 
@@ -340,7 +348,7 @@ Cluster `flavor_id` and node `flavor` are different parameters. Select a support
 | Tool                       | Function                          | Risk Level | Requires Confirmation |
 | -------------------------- | --------------------------------- | ---------- | --------------------- |
 | `huawei_list_cce_nodes`    | List cluster nodes                | 🟢 Low     | No                    |
-| `huawei_create_cce_node`   | Create nodes directly             | 🟢 Low     | No                    |
+| `huawei_create_cce_node`   | Create nodes directly             | 🟠 R1      | **Yes, one-use token** |
 | `huawei_delete_cce_node`   | Delete node                       | 🟠 High    | **Yes**               |
 | `huawei_cce_node_cordon`   | Mark node unschedulable           | 🟡 Medium  | **Yes**               |
 | `huawei_cce_node_uncordon` | Mark node schedulable             | 🟡 Medium  | **Yes**               |
@@ -351,8 +359,7 @@ Node scheduling operations (`cordon`, `uncordon`, `drain`, `status`) are execute
 using AK/SK credentials. **No cluster EIP or manual kubeconfig required**. The plugin handles cordon, eviction, PodDisruptionBudget (PDB) compliance, and
 DaemonSet pod skipping natively.
 
-`huawei_cce_node_drain` follows **standard drain semantics**: it first cordons the node, then evicts all resident pods (excluding DaemonSet pods) via the k8s
-Eviction API, which respects `PodDisruptionBudget` (PDB). Pods blocked by PDB will be reported in the `failed_pods` field.
+`huawei_cce_node_drain` follows **standard drain semantics**: it first cordons the node, then evicts eligible resident pods via the Kubernetes Eviction API, which respects PodDisruptionBudgets (PDBs); DaemonSet pods are normally ignored. Preview lists namespaces and queries each namespace with a server-side node field selector, without `-A`. Namespace-list and pod-list permissions across the cluster are required. If any query is incomplete or fails, the namespace list changes, more than 200 namespaces exist, or inspection exceeds 120 seconds, drain is blocked; never interpret an incomplete preview as no affected pods. The check is repeated before execution, but the displayed list is a point-in-time snapshot, not a lock, and can include DaemonSet pods. After any timeout or error, inspect the node scheduling state and pod placement before retrying: cordon or eviction may already have taken effect.
 
 > **Note:** Prefer node pools for managed scaling. Direct node creation is for special cases.
 
@@ -362,9 +369,9 @@ Eviction API, which respects `PodDisruptionBudget` (PDB). Pods blocked by PDB wi
 | ----------------------------- | ------------------- | ---------- | --------------------- |
 | `huawei_list_cce_addons`      | List cluster addons | 🟢 Low     | No                    |
 | `huawei_get_cce_addon_detail` | Get addon details   | 🟢 Low     | No                    |
-| `huawei_install_cce_addon`    | Install addon       | 🟢 Low     | No                    |
+| `huawei_install_cce_addon`    | Install addon       | 🟠 R1      | **Yes, one-use token** |
 | `huawei_uninstall_cce_addon`  | Uninstall addon     | 🟠 High    | **Yes**               |
-| `huawei_update_cce_addon`     | Update addon        | 🟡 Medium  | No                    |
+| `huawei_update_cce_addon`     | Update addon        | 🟠 R1      | **Yes, one-use token** |
 
 **Common addons:**
 
@@ -377,6 +384,8 @@ Eviction API, which respects `PodDisruptionBudget` (PDB). Pods blocked by PDB wi
 > - `huawei_get_cce_addon_detail` and `huawei_uninstall_cce_addon` require the addon **UID** (from `huawei_list_cce_addons` → `metadata.uid`), not the addon
 >   name.
 > - Addon status is in the `status.status` field (e.g., `running`, `upgrading`, `abnormal`), not `spec.status`.
+> - Updating an addon requires `addon_version`. Supplied versions are checked against regional templates; cluster compatibility and required configuration values still need review.
+> - Set `wait_seconds` to wait for a final status; `accepted`, `timeout`, or `unknown` does not confirm the addon is running. See [tool parameters](references/tool-parameters.md).
 > - After `huawei_update_cce_addon`, the addon may enter `upgrading` state. Wait for it to return to `running` before performing subsequent operations (e.g.,
 >   uninstall).
 
@@ -433,7 +442,7 @@ See [verification-method.md](references/verification-method.md) for detailed ver
 ## Best Practices
 
 - Use environment variables (`HW_ACCESS_KEY` / `HW_SECRET_KEY`) for credentials — avoid hardcoding; add `HW_SECURITY_TOKEN` for temporary credentials
-- Always preview dangerous operations before confirming with `confirm=true`
+- Always preview dangerous operations and use the operation's documented confirmation mechanism
 - Prefer Turbo clusters (`container_network_type=eni`) — the default — for high-performance workloads
 - Omit `cluster_version` unless the user requires a specific Kubernetes version
 - Resize node pools during low-traffic periods to minimize business impact

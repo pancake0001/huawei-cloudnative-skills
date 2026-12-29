@@ -158,17 +158,38 @@ def _build_auth_args(ctx: CredentialCtx) -> list:
     return args
 
 
-def _redact_hcloud_output(text: str, ctx: CredentialCtx, limit: int = 2000) -> str:
+def _redact_hcloud_output(text: str, ctx: CredentialCtx, limit: int = 2000, extra_secrets=()) -> str:
     """Redact credentials if hcloud echoes them in a diagnostic response."""
     redacted = text or ""
-    for secret in (ctx.ak, ctx.sk, ctx.security_token):
+    for secret in (ctx.ak, ctx.sk, ctx.security_token, *extra_secrets):
         if secret:
             redacted = redacted.replace(secret, "***")
     return redacted[:limit]
 
 
 def _redact_hcloud_command(args: List[str]) -> List[str]:
-    return [re.sub(r"(--cli-(?:access-key|secret-key|security-token)=).*", r"\1***", arg) for arg in args]
+    return [re.sub(r"^(--[^=]*(?:password|secret-key|access-key|security-token)[^=]*=).*", r"\1***", arg, flags=re.IGNORECASE) for arg in args]
+
+
+def _command_secrets(args: List[str]) -> list:
+    secrets = []
+    for arg in args:
+        key, sep, value = arg.partition('=')
+        if sep and value and re.search(r'password|secret-key|access-key|security-token', key, re.IGNORECASE):
+            secrets.append(value)
+    return secrets
+
+
+def _redact_data(value, secrets):
+    if isinstance(value, dict):
+        return {key: ('***' if re.search(r'password|secret.?key|security.?token', str(key), re.IGNORECASE) else _redact_data(item, secrets)) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_redact_data(item, secrets) for item in value]
+    if isinstance(value, str):
+        for secret in secrets:
+            if secret:
+                value = value.replace(secret, '***')
+    return value
 
 
 def _parse_hcloud_output(stdout: str) -> tuple[Optional[Any], Optional[str]]:
@@ -197,8 +218,9 @@ def _normalize_hcloud_result(
 ) -> Dict[str, Any]:
     stdout = (result.stdout or "").strip()
     stderr = (result.stderr or "").strip()
-    safe_stdout = _redact_hcloud_output(stdout, ctx)
-    safe_stderr = _redact_hcloud_output(stderr, ctx)
+    secrets = [ctx.ak, ctx.sk, ctx.security_token, *_command_secrets(args)]
+    safe_stdout = _redact_hcloud_output(stdout, ctx, extra_secrets=secrets)
+    safe_stderr = _redact_hcloud_output(stderr, ctx, extra_secrets=secrets)
     command = _redact_hcloud_command(args)
     if result.returncode:
         diagnostic = safe_stderr or safe_stdout
@@ -246,15 +268,15 @@ def _normalize_hcloud_result(
             error = data.get("error_msg") or data.get("errorMessage") or data.get("message", "")
             return {
                 "success": False,
-                "error": f"{error_code or code}: {error}",
-                "data": data,
+                "error": _redact_hcloud_output(f"{error_code or code}: {error}", ctx, extra_secrets=secrets),
+                "data": _redact_data(data, secrets),
                 "raw_error": safe_stderr or safe_stdout or None,
                 "stdout": safe_stdout,
                 "stderr": safe_stderr,
                 "returncode": result.returncode,
                 "command": command,
             }
-    return {"success": True, "data": data, "message": f"{service} {operation} completed", "returncode": result.returncode, "command": command}
+    return {"success": True, "data": _redact_data(data, secrets), "message": f"{service} {operation} completed", "returncode": result.returncode, "command": command}
 
 
 def run(
@@ -285,7 +307,7 @@ def run(
     except json.JSONDecodeError as e:
         return {"success": False, "error": f"Failed to parse hcloud output: {e}", "raw": r.stdout[:500]}
     except Exception as e:
-        return {"success": False, "error": str(e), "error_type": type(e).__name__}
+        return {"success": False, "error": _redact_hcloud_output(str(e), ctx, extra_secrets=_command_secrets(args)), "error_type": type(e).__name__}
 
 
 def resolve_cce_cluster_id(ctx: CredentialCtx, region: str, value: str) -> Dict[str, Any]:

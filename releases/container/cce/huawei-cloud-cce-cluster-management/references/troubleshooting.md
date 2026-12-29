@@ -79,19 +79,18 @@ hcloud CCE ListClusters --cli-region="<region>"
 
 **Possible Causes:**
 
-- Forgot to add `confirm=true` parameter
+- Did not obtain a token-bound preview or did not supply its `confirmation_token`
 - Node pool is currently scaling
 
 **Solutions:**
 
 ```bash
-# Add confirm parameter
+# Obtain a preview; after user confirmation repeat the same command with confirmation_token=<preview-token>.
 python3 huawei-cloud.py huawei_resize_cce_nodepool \
   region="<region>" \
   cluster_id=xxx \
   nodepool_id=xxx \
-  node_count=5 \
-  confirm=true
+  node_count=5
 ```
 
 ### 5. Password-related errors when creating nodes/node pools
@@ -248,15 +247,12 @@ curl -sSL https://cn-north-4-hdn-koocli.obs.cn-north-4.myhuaweicloud.com/cli/lat
 
 **Error Message:** `error: timed out waiting for the condition` / drain command exits with timeout after 120s.
 
-**Cause:** `huawei_cce_node_drain` uses `--timeout=120s`. On nodes with many pods or large workloads, eviction can take longer than 120 seconds. This is a CCE
-platform behavior, not a skill bug.
+**Cause:** `huawei_cce_node_drain` gives kubectl 120 seconds to drain, with an outer process timeout of 150 seconds. Eviction can take longer, or the command can fail before completing.
 
 **Solutions:**
 
-- The cordon portion of drain still succeeds even if eviction times out — the node is marked unschedulable.
-- Retry the drain after workloads have been scaled down or migrated.
-- For maintenance windows, cordon the node first (`huawei_cce_node_cordon`), then manually drain with a longer timeout via
-  `kubectl cce ... drain <node> --timeout=300s`.
+- Inspect the node's scheduling state and affected pods first: cordon or eviction may have partially completed, but neither is guaranteed.
+- Investigate PDBs and workload readiness; obtain approval before making workload changes or retrying.
 
 ### 14. Addon uninstall fails when addon is upgrading
 

@@ -9,6 +9,7 @@ These functions have real logic beyond a simple hcloud call:
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -16,6 +17,309 @@ from typing import Any, Dict, Optional
 
 from .hcloud_runner import resolve_credentials, run, run_with_body, kubectl_cce
 from .common import resolve_node_login, create_cce_client
+from . import confirmation
+
+
+def _update_pool_context(params):
+    region, cluster = params['region'], params['cluster_id']
+    ctx = resolve_credentials(params.get('ak'), params.get('sk'), params.get('project_id'), region)
+    if not ctx.ak or not ctx.sk or not ctx.project_id:
+        return None, None, None, {'success': False, 'error': 'Valid AK/SK and a resolved project_id are required'}
+    result = run(ctx, region, 'CCE', 'ListNodePools', {'cluster_id': cluster})
+    if not result.get('success'):
+        return None, None, None, result
+    items = (result.get('data') or {}).get('items')
+    if not isinstance(items, list):
+        return None, None, None, {'success': False, 'error': 'CCE ListNodePools returned an unexpected response'}
+    matches = [p for p in items if params['nodepool_id'] in ((p.get('metadata') or {}).get('uid'), (p.get('metadata') or {}).get('name'))]
+    if len(matches) != 1 or not (matches[0].get('metadata') or {}).get('uid'):
+        return None, None, None, {'success': False, 'error': 'nodepool_id must match exactly one node pool'}
+    uid = matches[0]['metadata']['uid']
+    result = run(ctx, region, 'CCE', 'ShowNodePool', {'cluster_id': cluster, 'nodepool_id': uid})
+    if not result.get('success'):
+        return None, None, None, result
+    pool = result.get('data') or {}
+    if not isinstance(pool.get('spec'), dict):
+        return None, None, None, {'success': False, 'error': 'ShowNodePool returned no node-pool specification'}
+    return ctx, uid, pool, None
+
+
+def _update_pool_submit(params, action, ctx, uid, pool, body, before, after, risk='R1'):
+    binding = {**params, '_pool_uid': uid, '_observed_spec': pool['spec'], '_pool_metadata': pool.get('metadata'), '_update_body': body}
+    try:
+        if not params.get('confirmation_token'):
+            return {'success': False, 'status': 'preview', 'requires_confirmation': True, 'risk_level': risk,
+                    'preview': {'cluster_id': params['cluster_id'], 'nodepool_id': uid, 'before': before, 'after': after,
+                                'ignore_initial_node_count': True, 'warning': 'Changes can affect scheduling, node scaling and charges. Verify the target and impact.'},
+                    'confirmation_token': confirmation.issue(action, binding, ctx), 'expires_in_seconds': confirmation.TTL_SECONDS}
+        confirmation.consume(params['confirmation_token'], action, binding, ctx)
+    except (OSError, ValueError) as exc:
+        return {'success': False, 'error': str(exc)}
+    result = run_with_body(ctx, params['region'], 'CCE', 'UpdateNodePool', body,
+                           {'cluster_id': params['cluster_id'], 'nodepool_id': uid, 'project_id': ctx.project_id})
+    if not result.get('success'):
+        return {**result, 'status': 'unknown', 'hint': 'Inspect the node pool before retrying; the request may have reached CCE.'}
+    check = run(ctx, params['region'], 'CCE', 'ShowNodePool', {'cluster_id': params['cluster_id'], 'nodepool_id': uid})
+    observed = check.get('data') or {} if check.get('success') else {}
+    observed_spec = observed.get('spec') or {}
+    template = observed_spec.get('nodeTemplate') or {}
+    if not isinstance(template, dict):
+        template = {}
+    verification = {'status': 'observed' if isinstance(observed.get('spec'), dict) else 'unavailable'}
+    if verification['status'] == 'observed':
+        verification['observed'] = {'name': (observed.get('metadata') or {}).get('name'),
+                                    'autoscaling': observed_spec.get('autoscaling'),
+                                    'labels': template.get('k8sTags'), 'taints': template.get('taints'),
+                                    'extension_scale_groups': observed_spec.get('extensionScaleGroups'),
+                                    'desired_node_count': observed_spec.get('initialNodeCount')}
+    return {'success': True, 'status': 'accepted', 'cluster_id': params['cluster_id'], 'nodepool_id': uid,
+            'verification': verification,
+            'message': 'Update accepted; compare the observed configuration with the preview. The update may still be in progress.'}
+
+
+def _nonnegative_int(value, name):
+    if not re.fullmatch(r'[0-9]+', str(value)):
+        raise ValueError(f'{name} must be a non-negative integer')
+    number = int(value)
+    if number > 2147483647:
+        raise ValueError(f'{name} is too large')
+    return number
+
+
+def update_node_pool(params: Dict[str, str]) -> Dict[str, Any]:
+    """Update explicitly selected pool metadata, autoscaling, labels or taints."""
+    fields = {'new_name', 'autoscaling_enabled', 'min_node_count', 'max_node_count', 'autoscaling_priority', 'scale_down_cooldown', 'labels', 'label_sync_policy', 'taints', 'taint_sync_policy'}
+    allowed = fields | {'region', 'cluster_id', 'project_id', 'nodepool_id', 'confirmation_token', '_action', 'ak', 'sk'}
+    unknown = sorted(set(params) - allowed)
+    if unknown:
+        return {'success': False, 'error': 'Unsupported parameters: ' + ', '.join(unknown)}
+    if not fields.intersection(params):
+        return {'success': False, 'error': 'At least one update field is required'}
+    ctx, uid, pool, error = _update_pool_context(params)
+    if error:
+        return error
+    spec = pool['spec']
+    body = {'kind': 'NodePool', 'apiVersion': 'v3', 'spec': {'ignoreInitialNodeCount': True}}
+    before, after = {}, {}
+    try:
+        if 'new_name' in params:
+            name = params['new_name']
+            if not re.fullmatch(r'[a-z](?:[a-z0-9-]{0,48}[a-z0-9])?', name):
+                raise ValueError('new_name must be 1-50 lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit')
+            body['metadata'] = {'name': name}
+            before['name'], after['name'] = (pool.get('metadata') or {}).get('name'), name
+        auto_fields = {'autoscaling_enabled': 'enable', 'min_node_count': 'minNodeCount', 'max_node_count': 'maxNodeCount', 'autoscaling_priority': 'priority', 'scale_down_cooldown': 'scaleDownCooldownTime'}
+        requested = {k: v for k, v in auto_fields.items() if k in params}
+        if requested:
+            current = spec.get('autoscaling')
+            if not isinstance(current, dict):
+                raise ValueError('Current autoscaling configuration is unavailable; cannot safely perform a partial update')
+            changes = {}
+            for key, target in requested.items():
+                if key == 'autoscaling_enabled':
+                    if params[key].lower() not in ('true', 'false'):
+                        raise ValueError('autoscaling_enabled must be true or false')
+                    changes[target] = params[key].lower() == 'true'
+                else:
+                    changes[target] = _nonnegative_int(params[key], key)
+            effective = {**current, **changes}
+            low, high = effective.get('minNodeCount'), effective.get('maxNodeCount')
+            if effective.get('enable') and (not isinstance(low, int) or isinstance(low, bool) or not isinstance(high, int) or isinstance(high, bool)):
+                raise ValueError('A known min_node_count and max_node_count are required when autoscaling is enabled')
+            if low is not None and high is not None and (not isinstance(low, int) or not isinstance(high, int) or low > high):
+                raise ValueError('min_node_count cannot exceed max_node_count')
+            supported = {'enable', 'minNodeCount', 'maxNodeCount', 'priority', 'scaleDownCooldownTime', 'scaleDownUnneededTime', 'scaleDownUtilizationThreshold'}
+            if any(key not in supported and value is not None for key, value in current.items()):
+                raise ValueError('Current autoscaling contains unsupported fields; refusing a potentially destructive update')
+            body['spec']['autoscaling'] = {key: value for key, value in effective.items() if key in supported and value is not None}
+            before['autoscaling'], after['autoscaling'] = current, effective
+        template = spec.get('nodeTemplate') or {}
+        if not isinstance(template, dict):
+            raise ValueError('Current node template has an unexpected format')
+        for key, policy, api_field, api_policy, typ in [('labels', 'label_sync_policy', 'k8sTags', 'labelPolicyOnExistingNodes', dict), ('taints', 'taint_sync_policy', 'taints', 'taintPolicyOnExistingNodes', list)]:
+            if (key in params) != (policy in params):
+                raise ValueError(f'{key} and {policy} must be supplied together')
+            if key not in params:
+                continue
+            if params[policy] not in ('refresh', 'ignore'):
+                raise ValueError(f'{policy} must be refresh or ignore')
+            value = json.loads(params[key])
+            if not isinstance(value, typ):
+                raise ValueError(f'{key} must be a JSON {"object" if typ is dict else "array"}')
+            if key == 'labels' and any(not isinstance(k, str) or not isinstance(v, str) for k, v in value.items()):
+                raise ValueError('labels must contain string keys and values')
+            if key == 'taints' and any(not isinstance(t, dict) or not isinstance(t.get('key'), str) or not t['key'] or t.get('effect') not in ('NoSchedule', 'PreferNoSchedule', 'NoExecute') or not isinstance(t.get('value', ''), str) or set(t) - {'key', 'value', 'effect'} for t in value):
+                raise ValueError('taints must contain key, optional value, and a valid effect')
+            body['spec'].setdefault('nodeTemplate', {})[api_field] = value
+            body['spec'][api_policy] = params[policy]
+            before[key], after[key] = template.get(api_field), value
+            before[policy], after[policy] = spec.get(api_policy), params[policy]
+    except (ValueError, TypeError, json.JSONDecodeError) as exc:
+        return {'success': False, 'error': str(exc)}
+    return _update_pool_submit(params, 'huawei_update_cce_nodepool', ctx, uid, pool, body, before, after)
+
+
+def _change_nodepool_scale_group(params, delete=False):
+    fields = set() if delete else {'flavor', 'availability_zone', 'autoscaling_enabled', 'min_node_count', 'max_node_count', 'autoscaling_priority'}
+    allowed = fields | {'region', 'cluster_id', 'project_id', 'nodepool_id', 'scale_group_id', 'confirmation_token', '_action', 'ak', 'sk'}
+    unknown = sorted(set(params) - allowed)
+    if unknown:
+        return {'success': False, 'error': 'Unsupported parameters: ' + ', '.join(unknown)}
+    if not delete and not fields.intersection(params):
+        return {'success': False, 'error': 'Provide at least one scale group update field'}
+    if any(not params[k].strip() for k in fields.intersection(params)):
+        return {'success': False, 'error': 'flavor and availability_zone cannot be empty'}
+    ctx, uid, pool, error = _update_pool_context(params)
+    if error:
+        return error
+    groups = pool['spec'].get('extensionScaleGroups')
+    if not isinstance(groups, list):
+        return {'success': False, 'error': 'No extension scale group list is available; refusing update'}
+    existing = []
+    for group in groups:
+        metadata = group.get('metadata') if isinstance(group, dict) else None
+        group_spec = group.get('spec') if isinstance(group, dict) else None
+        if not isinstance(metadata, dict) or not metadata.get('uid') or not metadata.get('name') or not isinstance(group_spec, dict):
+            return {'success': False, 'error': 'Existing scale group cannot be preserved safely; no update was sent'}
+        existing.append({'metadata': {'name': metadata['name'], 'uid': metadata['uid']}, 'spec': group_spec})
+    if len({g['metadata']['uid'] for g in existing}) != len(existing) or len({g['metadata']['name'] for g in existing}) != len(existing):
+        return {'success': False, 'error': 'Duplicate extension scale group identities; refusing update'}
+    matches = [g for g in existing if params['scale_group_id'] in (g['metadata']['uid'], g['metadata']['name'])]
+    if len(matches) != 1:
+        return {'success': False, 'error': 'scale_group_id must match exactly one extension scale group; default group cannot be changed'}
+    target = matches[0]
+    if not delete and (('flavor' in params and params['flavor'] != target['spec'].get('flavor')) or ('availability_zone' in params and params['availability_zone'] != target['spec'].get('az'))):
+        return {'success': False, 'error': 'Changing an existing extension group flavor or availability zone is not supported by this tool: CCE rejected these changes in validation. Consider adding a new extension group after reviewing cost and impact.'}
+    remaining = [g for g in existing if g['metadata']['uid'] != target['metadata']['uid']]
+    if delete:
+        after = None
+    else:
+        updated_spec = dict(target['spec'])
+        if 'flavor' in params:
+            updated_spec['flavor'] = params['flavor']
+        if 'availability_zone' in params:
+            updated_spec['az'] = params['availability_zone']
+        auto_map = {'autoscaling_enabled': 'enable', 'min_node_count': 'minNodeCount', 'max_node_count': 'maxNodeCount', 'autoscaling_priority': 'extensionPriority'}
+        requested = {k: v for k, v in auto_map.items() if k in params}
+        if requested:
+            current = updated_spec.get('autoscaling')
+            if not isinstance(current, dict):
+                return {'success': False, 'error': 'Current scale group autoscaling is unavailable; cannot safely perform a partial update'}
+            changes = {}
+            try:
+                for key, api_key in requested.items():
+                    if key == 'autoscaling_enabled':
+                        if params[key].lower() not in ('true', 'false'):
+                            raise ValueError('autoscaling_enabled must be true or false')
+                        changes[api_key] = params[key].lower() == 'true'
+                    else:
+                        changes[api_key] = _nonnegative_int(params[key], key)
+                effective = {**current, **changes}
+                low, high = effective.get('minNodeCount'), effective.get('maxNodeCount')
+                if effective.get('enable') and (not isinstance(low, int) or isinstance(low, bool) or not isinstance(high, int) or isinstance(high, bool) or low < 1 or low > high):
+                    raise ValueError('Enabled extension autoscaling requires 1 <= min_node_count <= max_node_count')
+                if low is not None and high is not None and (not isinstance(low, int) or not isinstance(high, int) or low > high):
+                    raise ValueError('min_node_count cannot exceed max_node_count')
+                updated_spec['autoscaling'] = effective
+            except (ValueError, TypeError) as exc:
+                return {'success': False, 'error': str(exc)}
+        after = {'metadata': target['metadata'], 'spec': updated_spec}
+        remaining = [after if g['metadata']['uid'] == target['metadata']['uid'] else g for g in existing]
+    body = {'kind': 'NodePool', 'apiVersion': 'v3', 'spec': {'ignoreInitialNodeCount': True, 'extensionScaleGroups': remaining}}
+    action = 'huawei_delete_cce_nodepool_scale_group' if delete else 'huawei_update_cce_nodepool_scale_group'
+    return _update_pool_submit(params, action, ctx, uid, pool, body, target, after, 'R0' if delete else 'R1')
+
+
+def update_nodepool_scale_group(params):
+    return _change_nodepool_scale_group(params)
+
+
+def delete_nodepool_scale_group(params):
+    return _change_nodepool_scale_group(params, delete=True)
+
+
+def add_nodepool_scale_group(params: Dict[str, str]) -> Dict[str, Any]:
+    """Add one extension scale group without changing desired node count."""
+    allowed = {"region", "cluster_id", "project_id", "nodepool_id", "scale_group_name", "flavor", "availability_zone", "autoscaling_enabled", "min_node_count", "max_node_count", "autoscaling_priority", "confirmation_token", "_action", "ak", "sk"}
+    unknown = sorted(set(params) - allowed)
+    if unknown:
+        return {"success": False, "error": "Unsupported parameters: " + ", ".join(unknown)}
+    name = params["scale_group_name"]
+    if name == "default" or not re.fullmatch(r"[a-z](?:[a-z0-9-]{0,54}[a-z0-9])?", name):
+        return {"success": False, "error": "scale_group_name must be 1-56 lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit; default is reserved"}
+    if not params["flavor"].strip():
+        return {"success": False, "error": "flavor is required"}
+    region, cluster_id = params["region"], params["cluster_id"]
+    ctx = resolve_credentials(params.get("ak"), params.get("sk"), params.get("project_id"), region)
+    if not ctx.ak or not ctx.sk or not ctx.project_id:
+        return {"success": False, "error": "Valid AK/SK and a resolved project_id are required"}
+    result = run(ctx, region, "CCE", "ListNodePools", {"cluster_id": cluster_id})
+    if not result.get("success"):
+        return result
+    items = (result.get("data") or {}).get("items")
+    if not isinstance(items, list):
+        return {"success": False, "error": "CCE ListNodePools returned an unexpected response"}
+    matches = [p for p in items if params["nodepool_id"] in ((p.get("metadata") or {}).get("uid"), (p.get("metadata") or {}).get("name"))]
+    if len(matches) != 1 or not (matches[0].get("metadata") or {}).get("uid"):
+        return {"success": False, "error": "nodepool_id must match exactly one node pool"}
+    uid = matches[0]["metadata"]["uid"]
+    result = run(ctx, region, "CCE", "ShowNodePool", {"cluster_id": cluster_id, "nodepool_id": uid})
+    if not result.get("success"):
+        return result
+    pool = result.get("data") or {}
+    spec = pool.get("spec")
+    if not isinstance(spec, dict):
+        return {"success": False, "error": "ShowNodePool returned no node-pool specification"}
+    groups = spec.get("extensionScaleGroups") or []
+    if not isinstance(groups, list):
+        return {"success": False, "error": "Unexpected extension scale group list"}
+    existing = []
+    for group in groups:
+        metadata = group.get("metadata") if isinstance(group, dict) else None
+        group_spec = group.get("spec") if isinstance(group, dict) else None
+        if not isinstance(metadata, dict) or not metadata.get("uid") or not metadata.get("name") or not isinstance(group_spec, dict):
+            return {"success": False, "error": "Existing scale group cannot be preserved safely; no update was sent"}
+        if metadata["name"] == name:
+            return {"success": False, "error": "A scale group with this name already exists"}
+        existing.append({"metadata": {"name": metadata["name"], "uid": metadata["uid"]}, "spec": group_spec})
+    new_spec = {"flavor": params["flavor"]}
+    if params.get("availability_zone"):
+        new_spec["az"] = params["availability_zone"]
+    auto_map = {"autoscaling_enabled": "enable", "min_node_count": "minNodeCount", "max_node_count": "maxNodeCount", "autoscaling_priority": "extensionPriority"}
+    if any(key in params for key in auto_map):
+        try:
+            autoscaling = {}
+            for key, api_key in auto_map.items():
+                if key not in params:
+                    continue
+                if key == "autoscaling_enabled":
+                    if params[key].lower() not in ("true", "false"):
+                        raise ValueError("autoscaling_enabled must be true or false")
+                    autoscaling[api_key] = params[key].lower() == "true"
+                else:
+                    autoscaling[api_key] = _nonnegative_int(params[key], key)
+            low, high = autoscaling.get("minNodeCount"), autoscaling.get("maxNodeCount")
+            if autoscaling.get("enable") and (low is None or high is None or low < 1 or low > high):
+                raise ValueError("Enabled extension autoscaling requires 1 <= min_node_count <= max_node_count")
+            if low is not None and high is not None and low > high:
+                raise ValueError("min_node_count cannot exceed max_node_count")
+            new_spec["autoscaling"] = autoscaling
+        except (TypeError, ValueError) as exc:
+            return {"success": False, "error": str(exc)}
+    new_group = {"metadata": {"name": name}, "spec": new_spec}
+    body = {"kind": "NodePool", "apiVersion": "v3", "spec": {"ignoreInitialNodeCount": True, "extensionScaleGroups": existing + [new_group]}}
+    binding = {**params, "_pool_uid": uid, "_observed_groups": existing, "_pool_metadata": pool.get("metadata"), "_observed_autoscaling": spec.get("autoscaling"), "_observed_count": spec.get("initialNodeCount")}
+    try:
+        token = params.get("confirmation_token")
+        if not token:
+            return {"success": False, "requires_confirmation": True, "status": "preview", "risk_level": "R1", "preview": {"cluster_id": cluster_id, "nodepool_id": uid, "existing_groups": existing, "new_group": new_group, "ignore_initial_node_count": True, "warning": "Verify flavor availability, compatibility and pricing. Enabling autoscaling may create or remove nodes and incur costs."}, "confirmation_token": confirmation.issue("huawei_add_cce_nodepool_scale_group", binding, ctx), "expires_in_seconds": confirmation.TTL_SECONDS}
+        confirmation.consume(token, "huawei_add_cce_nodepool_scale_group", binding, ctx)
+    except (OSError, ValueError) as exc:
+        return {"success": False, "error": str(exc)}
+    result = run_with_body(ctx, region, "CCE", "UpdateNodePool", body, {"cluster_id": cluster_id, "nodepool_id": uid, "project_id": ctx.project_id})
+    if not result.get("success"):
+        return {**result, "status": "unknown", "hint": "Inspect the node pool before retrying; the request may have reached CCE."}
+    return {"success": True, "status": "accepted", "cluster_id": cluster_id, "nodepool_id": uid, "scale_group_name": name, "message": "Update accepted; query the node pool to verify the new and existing groups."}
 
 
 # ============================================================
@@ -137,67 +441,21 @@ def get_cce_cluster_status(params: Dict[str, str]) -> Dict[str, Any]:
 
 
 def bind_cce_cluster_eip(params: Dict[str, str]) -> Dict[str, Any]:
-    """Bind EIP to cluster. Dynamic: auto-find or create EIP if eip_id not provided.
-
-    Flow:
-      1. If eip_id provided → use it directly
-      2. If not → ListPublicips, find unbound (status=DOWN) → use first
-      3. If none unbound → CreatePublicip (traffic billing, 5Mbps) → use new
-      4. UpdateClusterEip (bind)
-      5. ShowCluster → extract External endpoint URL
-    """
+    """Bind the explicitly selected existing EIP to a cluster."""
     region = params["region"]
     cluster_id = params["cluster_id"]
     eip_id = params.get("eip_id")
-    eip_name = params.get("eip_name", "cce-skill-auto-eip")
-    bandwidth_size = params.get("bandwidth_size", "5")
-    charge_mode = params.get("charge_mode", "traffic")
-    eip_type = params.get("eip_type", "5_bgp")
+    if not eip_id:
+        return {"success": False, "error": "eip_id is required; select an existing EIP explicitly"}
 
     ctx = resolve_credentials(params.get("ak"), params.get("sk"), params.get("project_id"), region)
     if not ctx.ak or not ctx.sk:
         return {"success": False, "error": "Credentials not provided."}
 
-    eip_created = False
-    eip_address = None
-
-    # Step 1: Resolve EIP if not provided
-    if not eip_id:
-        # Try to find an unbound EIP
-        list_result = run(ctx, region, "EIP", "ListPublicips", {})
-        if list_result.get("success"):
-            publicips = list_result.get("data", {}).get("publicips", [])
-            for eip in publicips:
-                if eip.get("status") == "DOWN" or not eip.get("port_id"):
-                    eip_id = eip.get("id")
-                    eip_address = eip.get("public_ip_address")
-                    break
-
-        if not eip_id:
-            # No unbound EIP found — create a new one via hcloud --param=value
-            create_result = run(ctx, region, "EIP", "CreatePublicip", {
-                "publicip.type": eip_type,
-                "publicip.ip_version": "4",
-                "bandwidth.name": eip_name,
-                "bandwidth.size": str(bandwidth_size),
-                "bandwidth.share_type": "PER",
-                "bandwidth.charge_mode": charge_mode,
-            })
-            if not create_result.get("success"):
-                return create_result
-            created = create_result.get("data", {})
-            eip_id = created.get("publicip", {}).get("id") or created.get("id")
-            eip_address = created.get("publicip", {}).get("public_ip_address") or created.get("public_ip_address")
-            eip_created = True
-
-    # Step 2: Bind EIP to cluster
     result = run(ctx, region, "CCE", "UpdateClusterEip", {
         "cluster_id": cluster_id, "spec.action": "bind", "spec.spec.id": eip_id,
     })
     if not result["success"]:
-        # Clean up newly created EIP if binding failed
-        if eip_created:
-            run(ctx, region, "EIP", "DeletePublicip", {"publicip_id": eip_id})
         return result
 
     # Step 3: Query cluster for public endpoint
@@ -212,11 +470,9 @@ def bind_cce_cluster_eip(params: Dict[str, str]) -> Dict[str, Any]:
     out = {
         "success": True, "region": region, "cluster_id": cluster_id,
         "action": "bind_cce_cluster_eip", "eip_id": eip_id,
-        "eip_created": eip_created,
-        "message": "EIP bound successfully" + (" (newly created)" if eip_created else " (existing)"),
+        "eip_created": False,
+        "message": "EIP bind request submitted; verify the cluster endpoint",
     }
-    if eip_address:
-        out["eip_address"] = eip_address
     if public_url:
         out["public_endpoint"] = public_url
     return out
@@ -238,7 +494,7 @@ def unbind_cce_cluster_eip(params: Dict[str, str]) -> Dict[str, Any]:
         result["action"] = "unbind_cce_cluster_eip"
         result["region"] = region
         result["cluster_id"] = cluster_id
-        result["message"] = "EIP unbound successfully"
+        result["message"] = "EIP unbind request submitted; verify the cluster endpoint"
     return result
 
 
@@ -322,10 +578,68 @@ def create_cce_node(params: Dict[str, str]) -> Dict[str, Any]:
     msg = f"Node creation submitted for {node_count} node(s)"
     if was_auto:
         msg += ". Node login password was auto-generated. To access the node, reset the password via CCE console or ECS API."
+    data = result.get('data') if isinstance(result.get('data'), dict) else {}
+    metadata = data.get('metadata') if isinstance(data.get('metadata'), dict) else {}
+    status = data.get('status') if isinstance(data.get('status'), dict) else {}
+    items = data.get('items') if isinstance(data.get('items'), list) else []
+    node_ids = [(item.get('metadata') or {}).get('uid') for item in items if isinstance(item, dict) and isinstance(item.get('metadata'), dict) and (item.get('metadata') or {}).get('uid')]
+    if metadata.get('uid'):
+        node_ids.append(metadata['uid'])
     return {
         "success": True, "region": region, "cluster_id": cluster_id,
-        "action": "create_cce_node", "node_count": node_count, "message": msg,
+        "action": "create_cce_node", "node_count": node_count, "node_ids": node_ids,
+        "job_id": status.get('jobID') or status.get('jobId') or data.get('job_id'), "message": msg,
     }
+
+
+def _inspect_node_pods(ctx, region: str, cluster_id: str, node_name: str) -> Dict[str, Any]:
+    """Inspect each namespace separately; incomplete inspection must block drain."""
+    deadline = time.monotonic() + 120
+
+    def query(args):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        result = kubectl_cce(ctx, region, cluster_id, args, timeout=min(15, max(1, remaining)))
+        data = result.get('data') if result.get('success') else None
+        if not isinstance(data, dict) or not isinstance(data.get('items'), list):
+            return None
+        metadata = data.get('metadata') or {}
+        if not isinstance(metadata, dict) or metadata.get('continue'):
+            return None
+        return data['items']
+
+    def namespaces():
+        items = query(['get', 'namespaces', '--chunk-size=100', '-o', 'json'])
+        if items is None or not items or len(items) > 200:
+            return None
+        names = []
+        for item in items:
+            meta = item.get('metadata') if isinstance(item, dict) else None
+            name = meta.get('name') if isinstance(meta, dict) else None
+            if not isinstance(name, str) or not name:
+                return None
+            names.append(name)
+        return sorted(set(names)) if len(set(names)) == len(names) else None
+
+    names = namespaces()
+    if names is None:
+        return {'success': False, 'error': 'Unable to list all namespaces for drain preview, or namespace count exceeds 200; drain is blocked.', 'affected_pods': None, 'scope_complete': False}
+    affected = []
+    for namespace in names:
+        items = query(['get', 'pods', '-n', namespace, '--field-selector', f'spec.nodeName={node_name}', '--chunk-size=100', '-o', 'json'])
+        if items is None:
+            return {'success': False, 'error': f'Unable to inspect pods in namespace {namespace}; drain is blocked.', 'affected_pods': None, 'scope_complete': False}
+        for pod in items:
+            meta = pod.get('metadata') if isinstance(pod, dict) else None
+            spec = pod.get('spec') if isinstance(pod, dict) else None
+            if not isinstance(meta, dict) or not meta.get('name') or meta.get('namespace') != namespace or not isinstance(spec, dict) or spec.get('nodeName') != node_name:
+                return {'success': False, 'error': f'Unexpected pod data in namespace {namespace}; drain is blocked.', 'affected_pods': None, 'scope_complete': False}
+            affected.append(f"{namespace}/{meta['name']}")
+    if namespaces() != names:
+        return {'success': False, 'error': 'Namespace list changed or could not be rechecked; drain is blocked. Retry the preview.', 'affected_pods': None, 'scope_complete': False}
+    return {'success': True, 'affected_pods': sorted(affected), 'scope_complete': True, 'namespaces_checked': len(names),
+            'warning': 'This is a point-in-time snapshot, not a lock. DaemonSet pods are listed but normally not evicted; other pods can change before drain.'}
 
 
 def _node_operation(params: Dict[str, str], operation: str) -> Dict[str, Any]:
@@ -343,22 +657,19 @@ def _node_operation(params: Dict[str, str], operation: str) -> Dict[str, Any]:
     if not ctx.ak or not ctx.sk:
         return {"success": False, "error": "Credentials not provided."}
 
+    inspection = None
+    if operation == 'drain':
+        inspection = _inspect_node_pods(ctx, region, cluster_id, node_name)
+        if not inspection.get('success'):
+            return {**inspection, 'operation': operation, 'node': node_name, 'requires_confirmation': False}
+
     # cordon/uncordon/drain: check confirm BEFORE making API calls
     if operation in ("cordon", "uncordon", "drain") and not confirm:
-        affected_pods = []
-        if operation == "drain":
-            # Preview pods that would be evicted
-            pods_resp = kubectl_cce(ctx, region, cluster_id, [
-                "get", "pods", "--field-selector", f"spec.nodeName={node_name}",
-                "-o", "json",
-            ])
-            if pods_resp.get("success") and "data" in pods_resp:
-                for p in pods_resp["data"].get("items", []):
-                    ns = p["metadata"]["namespace"]
-                    affected_pods.append(f"{ns}/{p['metadata']['name']}")
-        return {"success": False, "requires_confirmation": True, "operation": operation,
-                "node": node_name, "affected_pods": affected_pods,
-                "hint": "Add confirm=true to confirm"}
+        result = {"success": False, "requires_confirmation": True, "operation": operation,
+                  "node": node_name, "hint": "Add confirm=true to confirm"}
+        if inspection:
+            result.update({k: v for k, v in inspection.items() if k != 'success'})
+        return result
 
     try:
         if operation == "status":
@@ -397,7 +708,7 @@ def _node_operation(params: Dict[str, str], operation: str) -> Dict[str, Any]:
                 "--delete-emptydir-data",
                 "--grace-period=30",
                 "--timeout=120s",
-            ])
+            ], timeout=150)
             if not resp["success"]:
                 # Check if it's a PDB-related error
                 err = resp.get("error", "")
@@ -405,9 +716,10 @@ def _node_operation(params: Dict[str, str], operation: str) -> Dict[str, Any]:
                     return {
                         "success": False, "operation": "drain", "node": node_name,
                         "error": err,
-                        "warning": "Drain blocked by PodDisruptionBudget. Wait for protected workloads or scale them down.",
+                        "warning": "Drain blocked by PodDisruptionBudget. Inspect workload availability and the PDB before planning further action.",
+                        "hint": "Drain may have cordoned the node or evicted pods. Check node scheduling and pod state before retrying.",
                     }
-                return resp
+                return {**resp, 'hint': 'Drain may have cordoned the node or evicted pods. Check node scheduling and pod state before retrying.'}
             return {
                 "success": True, "operation": "drain", "node": node_name,
                 "message": f"Node {node_name} drained successfully (cordoned + evicted all evictable pods)",
@@ -507,9 +819,11 @@ def create_node_pool(params: Dict[str, str]) -> Dict[str, Any]:
         msg = f"Node pool '{nodepool_name}' creation submitted"
         if was_auto:
             msg += ". Node login password was auto-generated. To access nodes, reset the password via CCE console or ECS API."
+        metadata = getattr(response, 'metadata', None)
+        nodepool_id = metadata.get('uid') if isinstance(metadata, dict) else getattr(metadata, 'uid', None)
         return {
             "success": True, "region": region, "cluster_id": cluster_id,
-            "action": "create_node_pool", "nodepool_name": nodepool_name, "message": msg,
+            "action": "create_node_pool", "nodepool_name": nodepool_name, "nodepool_id": nodepool_id, "message": msg,
         }
     except Exception as e:
         return {"success": False, "error": str(e), "error_type": type(e).__name__}
