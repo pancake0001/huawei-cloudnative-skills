@@ -203,7 +203,7 @@ def _create_cluster_guarded(params: Dict[str, str]) -> Dict[str, Any]:
 
 
 def _create_nodepool_guarded(params: Dict[str, str]) -> Dict[str, Any]:
-    allowed = {'region', 'cluster_id', 'project_id', 'ak', 'sk', '_action', 'confirmation_token', 'nodepool_name', 'flavor', 'availability_zone', 'root_volume_size', 'root_volume_type', 'initial_node_count', 'os_type', 'data_volumes', 'subnet_id', 'ssh_key', 'password', 'autoscaling_enabled', 'min_node_count', 'max_node_count'}
+    allowed = {'region', 'cluster_id', 'project_id', 'ak', 'sk', '_action', 'confirmation_token', 'nodepool_name', 'flavor', 'availability_zone', 'root_volume_size', 'root_volume_type', 'initial_node_count', 'os_type', 'data_volumes', 'allow_no_data_volumes', 'subnet_id', 'ssh_key', 'password', 'autoscaling_enabled', 'min_node_count', 'max_node_count'}
     unknown = sorted(set(params) - allowed)
     if unknown:
         hint = ' Use initial_node_count for the number of nodes created with a new node pool.' if 'node_count' in unknown else ''
@@ -257,7 +257,7 @@ def _create_nodepool_guarded(params: Dict[str, str]) -> Dict[str, Any]:
 
 
 def _create_node_guarded(params: Dict[str, str]) -> Dict[str, Any]:
-    allowed = {'region', 'cluster_id', 'project_id', 'ak', 'sk', '_action', 'confirmation_token', 'flavor', 'availability_zone', 'root_volume_size', 'root_volume_type', 'node_count', 'os_type', 'data_volumes', 'subnet_id', 'ssh_key', 'password'}
+    allowed = {'region', 'cluster_id', 'project_id', 'ak', 'sk', '_action', 'confirmation_token', 'flavor', 'availability_zone', 'root_volume_size', 'root_volume_type', 'node_count', 'os_type', 'data_volumes', 'allow_no_data_volumes', 'subnet_id', 'ssh_key', 'password'}
     unknown = sorted(set(params) - allowed)
     if unknown:
         return {'success': False, 'error': 'Unsupported node creation parameters: ' + ', '.join(unknown)}

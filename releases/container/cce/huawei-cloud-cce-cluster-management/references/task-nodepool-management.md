@@ -42,6 +42,8 @@ The script automatically performs SHA-512 salted encryption + base64 encoding on
 Some node specifications (non-local disk types) **must configure data volumes**, otherwise creation will fail with the error:
 `Data volume needed for non-local-disk flavor or non-system diskType`
 
+The tool requires a non-empty `data_volumes` list or an explicit `allow_no_data_volumes=true` decision from the user. The latter only permits an attempt: it does not verify that the selected flavor or system-component storage configuration supports omitting a data disk.
+
 ```bash
 data_volumes='[{"size":100,"type":"SSD"}]'
 ```
@@ -103,6 +105,7 @@ python3 huawei-cloud.py huawei_create_cce_nodepool \
   root_volume_size=40 \
   root_volume_type=GPSSD \
   initial_node_count=2 \
+  'data_volumes=[{"size":100,"type":"SSD"}]' \
   ssh_key=KeyPair-dev
 ```
 

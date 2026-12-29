@@ -156,6 +156,10 @@ def prepare_nodepool(params):
     if autoscaling not in ("true", "false"):
         return {"success": False, "error": "autoscaling_enabled must be true or false"}
     values["autoscaling_enabled"] = autoscaling
+    allow_no_data_volumes = str(params.get("allow_no_data_volumes", "false")).lower()
+    if allow_no_data_volumes not in ("true", "false"):
+        return {"success": False, "error": "allow_no_data_volumes must be true or false"}
+    values["allow_no_data_volumes"] = allow_no_data_volumes
     if not values.get("subnet_id") and isinstance(spec.get("hostNetwork"), dict):
         subnet = spec["hostNetwork"].get("subnet")
         if subnet:
@@ -164,6 +168,7 @@ def prepare_nodepool(params):
         _nonnegative(values["initial_node_count"], "initial_node_count")
         if values.get("root_volume_size") and _nonnegative(values["root_volume_size"], "root_volume_size") == 0:
             raise ValueError("root_volume_size must be greater than zero")
+        volumes = []
         if values.get("data_volumes"):
             volumes = json.loads(values["data_volumes"])
             if not isinstance(volumes, list) or any(not isinstance(item, dict) for item in volumes):
@@ -183,7 +188,11 @@ def prepare_nodepool(params):
     missing = [key for key in ("nodepool_name", "flavor", "availability_zone", "root_volume_size", "root_volume_type") if not values.get(key)]
     if autoscaling == "true":
         missing.extend(key for key in ("min_node_count", "max_node_count") if not values.get(key))
+    if not volumes and allow_no_data_volumes != "true":
+        missing.append("data_volumes")
     candidates, warnings = {}, []
+    if not volumes:
+        warnings.append("No data disk is configured. CCE may require one depending on component storage and node configuration; supply data_volumes or explicitly set allow_no_data_volumes=true after checking compatibility.")
     if not values.get("availability_zone"):
         zones = _discover(ctx, params, "CCE", "GetAvaliableZone", {}, "zones", warnings)
         candidates["availability_zones"] = [{"id": zone.get("id"), "name": zone.get("displayName")} for zone in zones if isinstance(zone, dict)]

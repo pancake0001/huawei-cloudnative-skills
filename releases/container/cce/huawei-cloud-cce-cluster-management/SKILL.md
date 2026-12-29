@@ -227,6 +227,8 @@ Use the read-only preparation tools before creating a cluster or node pool or re
 
 For resizing, use `huawei_prepare_cce_nodepool_resize` to determine the desired total, then call `huawei_resize_cce_nodepool` with that `node_count` for its token-bound preview. Show the exact cluster, pool, current count, change, desired total, and possible cost or disruption; after explicit user confirmation repeat the identical resize inputs and credentials with `confirmation_token`. The tool rechecks the count and stops if it changed; the recheck and cloud call are not atomic. Cluster, node-pool, and direct-node creation follow the same token-bound preview and confirmation pattern. Never expose credentials or passwords in previews.
 
+For node and node-pool creation, obtain the user's data-disk configuration (`data_volumes`) before preview. If the user explicitly chooses to try without a data disk after reviewing the risk, pass `allow_no_data_volumes=true`; this does not establish CCE compatibility. Never silently invent or omit the data disk.
+
 For node-pool login, recommend an existing SSH key pair (`ssh_key`). A password supplied as a command argument may be visible in process listings or shell history. If neither `ssh_key` nor `password` is supplied, creation uses `CCE_NODE_PASSWORD` when set; otherwise it generates a random password that is not returned, so password login later requires a reset. Explain the effective choice before confirmation without displaying the password.
 
 The creation preview distinguishes `parameters_complete` from individual `checks`: an API-listed flavor or observed subnet IP count is not a guarantee of category compatibility or capacity. Show unchecked price, Kubernetes-version and remaining quota details to the user. Display the effective Pod ENI subnet, including fallback to the node subnet when applicable; this tool does not request an EIP. It checks for an existing exact cluster name both before issuing and consuming a token, but this is not an atomic uniqueness lock. On timeout or an uncertain result, inspect the cluster and its job before retrying.
@@ -357,8 +359,7 @@ Node scheduling operations (`cordon`, `uncordon`, `drain`, `status`) are execute
 using AK/SK credentials. **No cluster EIP or manual kubeconfig required**. The plugin handles cordon, eviction, PodDisruptionBudget (PDB) compliance, and
 DaemonSet pod skipping natively.
 
-`huawei_cce_node_drain` follows **standard drain semantics**: it first cordons the node, then evicts all resident pods (excluding DaemonSet pods) via the k8s
-Eviction API, which respects `PodDisruptionBudget` (PDB). Pods blocked by PDB will be reported in the `failed_pods` field.
+`huawei_cce_node_drain` follows **standard drain semantics**: it first cordons the node, then evicts eligible resident pods via the Kubernetes Eviction API, which respects PodDisruptionBudgets (PDBs); DaemonSet pods are normally ignored. Preview lists namespaces and queries each namespace with a server-side node field selector, without `-A`. Namespace-list and pod-list permissions across the cluster are required. If any query is incomplete or fails, the namespace list changes, more than 200 namespaces exist, or inspection exceeds 120 seconds, drain is blocked; never interpret an incomplete preview as no affected pods. The check is repeated before execution, but the displayed list is a point-in-time snapshot, not a lock, and can include DaemonSet pods. After any timeout or error, inspect the node scheduling state and pod placement before retrying: cordon or eviction may already have taken effect.
 
 > **Note:** Prefer node pools for managed scaling. Direct node creation is for special cases.
 

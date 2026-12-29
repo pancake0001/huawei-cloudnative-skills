@@ -592,6 +592,56 @@ def create_cce_node(params: Dict[str, str]) -> Dict[str, Any]:
     }
 
 
+def _inspect_node_pods(ctx, region: str, cluster_id: str, node_name: str) -> Dict[str, Any]:
+    """Inspect each namespace separately; incomplete inspection must block drain."""
+    deadline = time.monotonic() + 120
+
+    def query(args):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        result = kubectl_cce(ctx, region, cluster_id, args, timeout=min(15, max(1, remaining)))
+        data = result.get('data') if result.get('success') else None
+        if not isinstance(data, dict) or not isinstance(data.get('items'), list):
+            return None
+        metadata = data.get('metadata') or {}
+        if not isinstance(metadata, dict) or metadata.get('continue'):
+            return None
+        return data['items']
+
+    def namespaces():
+        items = query(['get', 'namespaces', '--chunk-size=100', '-o', 'json'])
+        if items is None or not items or len(items) > 200:
+            return None
+        names = []
+        for item in items:
+            meta = item.get('metadata') if isinstance(item, dict) else None
+            name = meta.get('name') if isinstance(meta, dict) else None
+            if not isinstance(name, str) or not name:
+                return None
+            names.append(name)
+        return sorted(set(names)) if len(set(names)) == len(names) else None
+
+    names = namespaces()
+    if names is None:
+        return {'success': False, 'error': 'Unable to list all namespaces for drain preview, or namespace count exceeds 200; drain is blocked.', 'affected_pods': None, 'scope_complete': False}
+    affected = []
+    for namespace in names:
+        items = query(['get', 'pods', '-n', namespace, '--field-selector', f'spec.nodeName={node_name}', '--chunk-size=100', '-o', 'json'])
+        if items is None:
+            return {'success': False, 'error': f'Unable to inspect pods in namespace {namespace}; drain is blocked.', 'affected_pods': None, 'scope_complete': False}
+        for pod in items:
+            meta = pod.get('metadata') if isinstance(pod, dict) else None
+            spec = pod.get('spec') if isinstance(pod, dict) else None
+            if not isinstance(meta, dict) or not meta.get('name') or meta.get('namespace') != namespace or not isinstance(spec, dict) or spec.get('nodeName') != node_name:
+                return {'success': False, 'error': f'Unexpected pod data in namespace {namespace}; drain is blocked.', 'affected_pods': None, 'scope_complete': False}
+            affected.append(f"{namespace}/{meta['name']}")
+    if namespaces() != names:
+        return {'success': False, 'error': 'Namespace list changed or could not be rechecked; drain is blocked. Retry the preview.', 'affected_pods': None, 'scope_complete': False}
+    return {'success': True, 'affected_pods': sorted(affected), 'scope_complete': True, 'namespaces_checked': len(names),
+            'warning': 'This is a point-in-time snapshot, not a lock. DaemonSet pods are listed but normally not evicted; other pods can change before drain.'}
+
+
 def _node_operation(params: Dict[str, str], operation: str) -> Dict[str, Any]:
     """Node scheduling operations via kubectl cce plugin (no EIP needed).
 
@@ -607,22 +657,19 @@ def _node_operation(params: Dict[str, str], operation: str) -> Dict[str, Any]:
     if not ctx.ak or not ctx.sk:
         return {"success": False, "error": "Credentials not provided."}
 
+    inspection = None
+    if operation == 'drain':
+        inspection = _inspect_node_pods(ctx, region, cluster_id, node_name)
+        if not inspection.get('success'):
+            return {**inspection, 'operation': operation, 'node': node_name, 'requires_confirmation': False}
+
     # cordon/uncordon/drain: check confirm BEFORE making API calls
     if operation in ("cordon", "uncordon", "drain") and not confirm:
-        affected_pods = []
-        if operation == "drain":
-            # Preview pods that would be evicted
-            pods_resp = kubectl_cce(ctx, region, cluster_id, [
-                "get", "pods", "--field-selector", f"spec.nodeName={node_name}",
-                "-o", "json",
-            ])
-            if pods_resp.get("success") and "data" in pods_resp:
-                for p in pods_resp["data"].get("items", []):
-                    ns = p["metadata"]["namespace"]
-                    affected_pods.append(f"{ns}/{p['metadata']['name']}")
-        return {"success": False, "requires_confirmation": True, "operation": operation,
-                "node": node_name, "affected_pods": affected_pods,
-                "hint": "Add confirm=true to confirm"}
+        result = {"success": False, "requires_confirmation": True, "operation": operation,
+                  "node": node_name, "hint": "Add confirm=true to confirm"}
+        if inspection:
+            result.update({k: v for k, v in inspection.items() if k != 'success'})
+        return result
 
     try:
         if operation == "status":
@@ -661,7 +708,7 @@ def _node_operation(params: Dict[str, str], operation: str) -> Dict[str, Any]:
                 "--delete-emptydir-data",
                 "--grace-period=30",
                 "--timeout=120s",
-            ])
+            ], timeout=150)
             if not resp["success"]:
                 # Check if it's a PDB-related error
                 err = resp.get("error", "")
@@ -669,9 +716,10 @@ def _node_operation(params: Dict[str, str], operation: str) -> Dict[str, Any]:
                     return {
                         "success": False, "operation": "drain", "node": node_name,
                         "error": err,
-                        "warning": "Drain blocked by PodDisruptionBudget. Wait for protected workloads or scale them down.",
+                        "warning": "Drain blocked by PodDisruptionBudget. Inspect workload availability and the PDB before planning further action.",
+                        "hint": "Drain may have cordoned the node or evicted pods. Check node scheduling and pod state before retrying.",
                     }
-                return resp
+                return {**resp, 'hint': 'Drain may have cordoned the node or evicted pods. Check node scheduling and pod state before retrying.'}
             return {
                 "success": True, "operation": "drain", "node": node_name,
                 "message": f"Node {node_name} drained successfully (cordoned + evicted all evictable pods)",
